@@ -950,8 +950,9 @@ jobs:
         uses: Somay-Saini/ayentra-ai@main
         with:
           target: src/
-          fix: true
-          sarif-output: ayentra.sarif
+          sarif-out: ayentra.sarif
+          baseline: ayentra-baseline.json
+          junit-out: ayentra-junit.xml
 
       - name: Upload SARIF Report
         uses: github/codeql-action/upload-sarif@v3
@@ -961,14 +962,17 @@ jobs:
 `,
   toml: `[tool.ayentra]
 target = "src/"
+seed = 42
 max_examples = 120
+baseline = "ayentra-baseline.json"
+junit = "ayentra-junit.xml"
+sarif_output = "ayentra.sarif"
 check_concurrency = true
 sandbox_timeout = 30
-sarif_output = "ayentra.sarif"
 fail_on_violation = true
 deterministic_receipt = true
 `,
-  cli: `pip install ayentra && ayentra check src/ --fix --ci`
+  cli: `pip install ayentra && pytest --ayentra && ayentra check src/ --baseline ayentra-baseline.json --emit-tests tests/ --ci`
 };
 
 function setupQuickstart() {
@@ -1357,7 +1361,7 @@ function copyPortalCiSnippet() {
     AYENTRA_API_KEY: \${{ secrets.AYENTRA_API_KEY }}
   run: |
     pip install ayentra
-    ayentra verify --ci --receipt=receipt.json`;
+    ayentra check src/ --ci --json-out receipt.json`;
 
   navigator.clipboard.writeText(code).then(() => {
     const copyText = document.getElementById("portal-copy-text");

@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2026-11-26] Recursive Self-Improvement Release
+
+### Added & Changed
+- **Contracts, Config & Safe Expression Engine**:
+  - Added `@requires(...)` preconditions, `check_idempotency` and `check_determinism` behavioral checks, `[tool.ayentra]` configuration in `pyproject.toml`, and hardened AST expression evaluation with `timedelta`, `implies`, `is_sorted`, `no_duplicates`, `is_finite`, `ord`, and `chr`.
+- **Rich Type Synthesis & Deterministic Asyncio Interleaving**:
+  - Added Hypothesis strategy synthesis for `timedelta`, `NewType`, `Annotated`, `Final`, `TypedDict`, `NamedTuple`, `Sequence`, `Mapping`, and `AbstractSet`, plus recursive `@dataclass` rehydration and fixed `@domain` range/tuple handling.
+  - Added deterministic `asyncio` coroutine interleaving (`explore_async_interleavings`), 3-worker thread preemption contention, timeout deadlock detection, and mid-flight dirty-read checks.
+- **Repair Synthesis & Static Discovery**:
+  - Added safe AST import insertion preserving module docstrings and `__future__`, scope-aware return guarding, `asyncio.Lock` synthesis (`async with self._async_lock`), split-commit atomic rollback transforms, `Decimal` zero-division guards, and iterative multi-violation sandbox verification.
+  - Expanded `ast_analyzer.py` with 7 high-signal bug detectors and fixed `__init__`-only attribute false positives.
+- **Developer Workflow, Adoption & Polyglot Adapters**:
+  - Added native pytest plugin (`pytest --ayentra`, `--ayentra-baseline`), violation baselines (`--baseline`, `--update-baseline`), JUnit XML exports (`--junit`), counterexample regression test generation (`--emit-tests`), `--changed-only` git gating, `ayentra doctor`, `ayentra dogfood --self`, and `ayentra scan` static preview adapters for Go and TypeScript/JavaScript with OASIS SARIF 2.1.0 rules `AYENTRA001` through `AYENTRA003`.
+  - Expanded and verified automated test suite to `175` passing tests.
+
 ## [2026-11-16] Production Release
 
 ### Added & Changed

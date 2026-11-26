@@ -122,7 +122,8 @@ def test_ayentra_sarif_to_sarif_schema_structure_and_fixes(tmp_path: Path) -> No
 
     run = sarif_doc["runs"][0]
     assert run["tool"]["driver"]["name"] == "Ayentra"
-    assert run["tool"]["driver"]["version"] == "1.0.0"
+    from ayentra import __version__ as ayentra_version
+    assert run["tool"]["driver"]["version"] == ayentra_version
     assert len(run["tool"]["driver"]["rules"]) == 1
     assert run["tool"]["driver"]["rules"][0]["id"] == "AYENTRA001"
 

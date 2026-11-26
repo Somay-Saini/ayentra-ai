@@ -8,6 +8,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
@@ -27,6 +28,8 @@ class PatchVerificationResult:
     regression_result: RegressionRunResult
     verification_duration_ms: float
     repair_strategy: str
+    lines_added: int = 0
+    lines_removed: int = 0
 
     @property
     def is_verified(self) -> bool:
@@ -40,6 +43,63 @@ class PatchVerificationResult:
     @property
     def status_label(self) -> str:
         return "VERIFIED CANDIDATE FIX" if self.is_verified else "UNVERIFIED CANDIDATE"
+
+
+def _insert_import_safely(tree: ast.Module, module_name: str) -> None:
+    """Insert `import <module_name>` after module docstring and __future__ imports if missing."""
+    already_present = any(
+        (isinstance(n, ast.Import) and any(alias.name == module_name for alias in n.names))
+        or (isinstance(n, ast.ImportFrom) and n.module == module_name)
+        for n in tree.body
+    )
+    if already_present:
+        return
+    insert_idx = 0
+    for i, stmt in enumerate(tree.body):
+        if i == 0 and isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+            insert_idx = i + 1
+            continue
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
+            insert_idx = i + 1
+            continue
+        break
+    tree.body.insert(insert_idx, ast.Import(names=[ast.alias(name=module_name, asname=None)]))
+
+
+class _ReturnGuardTransformer(ast.NodeTransformer):
+    """Wrap return statements in nested blocks without entering nested function/class/lambda scopes."""
+
+    def __init__(self, build_stmts: Callable[[ast.Return], list[ast.stmt]]) -> None:
+        self._build_stmts = build_stmts
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        return node
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
+        return node
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
+        return node
+
+    def visit_Lambda(self, node: ast.Lambda) -> ast.AST:
+        return node
+
+    def visit_Return(self, node: ast.Return) -> ast.AST | list[ast.stmt]:
+        if node.value is None:
+            return node
+        return self._build_stmts(node)
+
+
+def _rewrite_returns(fn_node: ast.FunctionDef | ast.AsyncFunctionDef, build_stmts: Callable[[ast.Return], list[ast.stmt]]) -> None:
+    transformer = _ReturnGuardTransformer(build_stmts)
+    new_body: list[ast.stmt] = []
+    for stmt in fn_node.body:
+        transformed = transformer.visit(stmt)
+        if isinstance(transformed, list):
+            new_body.extend(transformed)
+        elif transformed is not None:
+            new_body.append(transformed)  # type: ignore[arg-type]
+    fn_node.body = new_body
 
 
 def generate_and_verify_patch(
@@ -75,6 +135,48 @@ def generate_and_verify_patch(
     )
 
 
+def generate_and_verify_patches(
+    filepath: str | Path,
+    violations: list[InvariantViolation],
+    *,
+    repair_hook: Callable[[str, InvariantViolation], str] | str | None = None,
+    max_examples: int = 120,
+) -> list[PatchVerificationResult]:
+    """Iteratively synthesize and sandbox-verify patches for multiple violations in one file."""
+    path = Path(filepath).resolve()
+    original_source = path.read_text(encoding="utf-8")
+    working_source = original_source
+    results: list[PatchVerificationResult] = []
+    for idx, violation in enumerate(violations):
+        if repair_hook is not None:
+            hook_fn = _resolve_hook(repair_hook)
+            next_source = hook_fn(working_source, violation)
+            strategy_name = "Pluggable Repair Hook + Sandbox Gate"
+        else:
+            from ayentra.cloud import is_gating_enforced, resolve_credentials
+            if is_gating_enforced() and not resolve_credentials():
+                raise PermissionError(
+                    "Autonomous 3-Gate AST Auto-Repair Synthesizer requires an active Ayentra Scale ($999/mo) or Enterprise license key. "
+                    "Upgrade at https://ayentra-ai.vercel.app/#pricing"
+                )
+            next_source, strategy_name = _synthesize_deterministic_patch(working_source, violation)
+
+        base_for_diff = working_source if idx > 0 else original_source
+        res = verify_candidate_source(
+            filepath=path,
+            original_source=base_for_diff,
+            candidate_source=next_source,
+            violation=violation,
+            strategy_name=strategy_name,
+            max_examples=max_examples,
+            target_only_sweep=(idx < len(violations) - 1),
+        )
+        results.append(res)
+        if res.counterexample_passed:
+            working_source = next_source
+    return results
+
+
 def verify_candidate_source(
     filepath: str | Path,
     original_source: str,
@@ -82,6 +184,7 @@ def verify_candidate_source(
     violation: InvariantViolation,
     strategy_name: str = "Deterministic AST Guard Synthesis",
     max_examples: int = 120,
+    target_only_sweep: bool = False,
 ) -> PatchVerificationResult:
     t0 = time.perf_counter()
     path = Path(filepath).resolve()
@@ -95,6 +198,8 @@ def verify_candidate_source(
         )
     )
     unified_diff = "".join(diff_lines)
+    lines_added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
+    lines_removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
 
     with tempfile.TemporaryDirectory(prefix="ayentra_sandbox_", ignore_cleanup_errors=True) as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
@@ -129,7 +234,10 @@ def verify_candidate_source(
             seed_val=violation.seed,
             max_examples=max_examples,
         )
-        sweep_passed = len(sweep_res.violations) == 0
+        if target_only_sweep:
+            sweep_passed = all(v.failing_target != violation.failing_target for v in sweep_res.violations)
+        else:
+            sweep_passed = len(sweep_res.violations) == 0
         reg_res = run_pytest_suite(tmp_dir)
 
     duration_ms = (time.perf_counter() - t0) * 1000.0
@@ -143,6 +251,8 @@ def verify_candidate_source(
         regression_result=reg_res,
         verification_duration_ms=duration_ms,
         repair_strategy=strategy_name,
+        lines_added=lines_added,
+        lines_removed=lines_removed,
     )
 
 
@@ -239,17 +349,22 @@ def _find_target_functions(
 def _is_zero_division_violation(violation: InvariantViolation, tree: ast.Module) -> bool:
     """Determine if an invariant violation stems from a zero denominator."""
     actual_res = str(violation.actual_state.get("result", ""))
-    if "ZeroDivisionError" in actual_res or "division by zero" in actual_res:
+    if any(tok in actual_res for tok in ("ZeroDivisionError", "division by zero", "DivisionByZero")):
         return True
-    if any("ZeroDivisionError" in step or "division by zero" in step for step in violation.trace_steps):
+    if any(
+        any(tok in step for tok in ("ZeroDivisionError", "division by zero", "DivisionByZero"))
+        for step in violation.trace_steps
+    ):
         return True
     target_fns = _find_target_functions(tree, violation.invariant.target_name, violation.failing_target)
     ce_args = violation.counterexample.get("arguments", {})
     for fn in target_fns:
         for child in ast.walk(fn):
             if isinstance(child, ast.BinOp) and isinstance(child.op, (ast.Div, ast.FloorDiv, ast.Mod)):
-                if isinstance(child.right, ast.Name) and ce_args.get(child.right.id) in (0, 0.0):
-                    return True
+                if isinstance(child.right, ast.Name):
+                    val = ce_args.get(child.right.id)
+                    if val in (0, 0.0, "0", "0.0", "0.00", Decimal("0")):
+                        return True
     return False
 
 
@@ -285,18 +400,28 @@ def _apply_zero_division_guard_transform(
     early_return: str | None = None,
 ) -> str:
     """Synthesize deterministic non-zero denominator guards at the function boundary."""
-    # ponytail: synthesize minimal non-zero guard at top of function without rewriting body
     failing_target = violation.failing_target if violation else ""
     target_fns = _find_target_functions(tree, target_name, failing_target)
-    ce_args = violation.counterexample.get("arguments", {}) if violation else {}
     inv_expr = violation.invariant.expression if violation else ""
 
     for fn_node in target_fns:
         param_names = [a.arg for a in fn_node.args.args if a.arg != "self"]
         param_set = set(param_names)
+        param_anns = {
+            a.arg: (ast.unparse(a.annotation).lower() if a.annotation else "")
+            for a in fn_node.args.args
+            if a.arg != "self"
+        }
 
         seen_guards = {ast.unparse(stmt).strip() for stmt in fn_node.body}
         new_guards: list[ast.stmt] = []
+
+        for p_name, ann in param_anns.items():
+            if "decimal" in ann:
+                fin_guard = ast.parse(f"if not {p_name}.is_finite():\n    raise ValueError('{p_name} must be finite')").body[0]
+                if ast.unparse(fin_guard).strip() not in seen_guards:
+                    seen_guards.add(ast.unparse(fin_guard).strip())
+                    new_guards.append(fin_guard)
 
         divisors: list[str] = []
         for child in ast.walk(fn_node):
@@ -326,22 +451,19 @@ def _apply_zero_division_guard_transform(
                 seen_guards.add(g_str)
                 new_guards.append(g_node)
 
-        # Handle postconditions if invariant restricts result (e.g. result >= 0)
         has_post = bool(inv_expr and "result" in inv_expr and inv_expr.strip() != "math.isfinite(result)")
-        new_body: list[ast.stmt] = list(new_guards)
-        for stmt in fn_node.body:
-            if has_post and isinstance(stmt, ast.Return) and stmt.value is not None:
-                ret_expr = ast.unparse(stmt.value)
-                post_block = ast.parse(
+        if has_post:
+            def _wrap_ret(stmt: ast.Return) -> list[ast.stmt]:
+                ret_expr = ast.unparse(stmt.value)  # type: ignore[arg-type]
+                return ast.parse(
                     f"_raw_result = {ret_expr}\n"
                     f"if not ({inv_expr.replace('result', '_raw_result')}):\n"
                     f"    raise ValueError('Postcondition violated')\n"
                     f"return _raw_result\n"
                 ).body
-                new_body.extend(post_block)
-            else:
-                new_body.append(stmt)
-        fn_node.body = new_body
+
+            _rewrite_returns(fn_node, _wrap_ret)
+        fn_node.body = list(new_guards) + fn_node.body
 
     ast.fix_missing_locations(tree)
     return ast.unparse(tree) + "\n"
@@ -394,22 +516,19 @@ def _apply_none_guard_transform(
                 seen_guards.add(g_str)
                 new_guards.append(g_node)
 
-        # Handle postconditions if invariant restricts result (e.g. result >= 0)
         has_post = bool(inv_expr and "result" in inv_expr)
-        new_body: list[ast.stmt] = list(new_guards)
-        for stmt in fn_node.body:
-            if has_post and isinstance(stmt, ast.Return) and stmt.value is not None:
-                ret_expr = ast.unparse(stmt.value)
-                post_block = ast.parse(
+        if has_post:
+            def _wrap_none_ret(stmt: ast.Return) -> list[ast.stmt]:
+                ret_expr = ast.unparse(stmt.value)  # type: ignore[arg-type]
+                return ast.parse(
                     f"_raw_result = {ret_expr}\n"
                     f"if not ({inv_expr.replace('result', '_raw_result')}):\n"
                     f"    raise ValueError('Postcondition violated')\n"
                     f"return _raw_result\n"
                 ).body
-                new_body.extend(post_block)
-            else:
-                new_body.append(stmt)
-        fn_node.body = new_body
+
+            _rewrite_returns(fn_node, _wrap_none_ret)
+        fn_node.body = list(new_guards) + fn_node.body
 
     ast.fix_missing_locations(tree)
     return ast.unparse(tree) + "\n"
@@ -444,20 +563,84 @@ def _find_transition_parameters(
     return payload_param, principal_param
 
 
+def _is_split_commit_violation(violation: InvariantViolation, tree: ast.Module) -> bool:
+    """Detect partial-write / split-commit leak where self state mutates before an exception without allowlist semantics."""
+    inv = getattr(violation, "invariant", None)
+    if inv is not None and getattr(inv, "allowed_fields", None):
+        return False
+    rationale = str(getattr(violation, "expected_state_desc", "")).lower()
+    if "partial write" in rationale or "split-commit" in rationale or "missing rollback" in rationale:
+        return True
+    target_name = getattr(inv, "target_name", "")
+    failing_target = getattr(violation, "failing_target", "")
+    for fn in _find_target_functions(tree, target_name, failing_target):
+        param_names = [a.arg.lower() for a in fn.args.args if a.arg != "self"]
+        has_payload = any(p in param_names for p in ("payload", "updates", "data", "changes", "fields", "patch"))
+        has_principal = any(p in param_names for p in ("principal", "actor", "user", "role", "caller", "identity"))
+        if has_payload and has_principal:
+            return False
+        mutated_before_raise = False
+        for stmt in fn.body:
+            for child in ast.walk(stmt):
+                if isinstance(child, (ast.Assign, ast.AugAssign)):
+                    targets = [child.target] if isinstance(child, ast.AugAssign) else child.targets
+                    if any(
+                        isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"
+                        for t in targets
+                    ):
+                        mutated_before_raise = True
+                elif isinstance(child, ast.Raise) and mutated_before_raise:
+                    return True
+    return False
+
+
+def _apply_atomic_rollback_transform(
+    source: str,
+    tree: ast.Module,
+    target_name: str,
+    violation: InvariantViolation,
+) -> str:
+    """Wrap mutating methods with deterministic attribute snapshot & rollback on exception."""
+    _insert_import_safely(tree, "copy")
+    failing_target = getattr(violation, "failing_target", "")
+    target_fns = _find_target_functions(tree, target_name, failing_target)
+    for fn_node in target_fns:
+        if any(isinstance(s, ast.Try) and any(isinstance(h, ast.ExceptHandler) for h in s.handlers) for s in fn_node.body):
+            continue
+        mutated_attrs: list[str] = []
+        for child in ast.walk(fn_node):
+            if isinstance(child, (ast.Assign, ast.AugAssign)):
+                targets = [child.target] if isinstance(child, ast.AugAssign) else child.targets
+                for t in targets:
+                    if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+                        if not t.attr.startswith("_") and t.attr not in mutated_attrs:
+                            mutated_attrs.append(t.attr)
+        if not mutated_attrs:
+            continue
+        snap_stmts: list[ast.stmt] = []
+        restore_stmts: list[ast.stmt] = []
+        for attr in mutated_attrs:
+            snap_var = f"_ay_snap_{attr}"
+            snap_stmts.extend(ast.parse(f"{snap_var} = copy.deepcopy(self.{attr})").body)
+            restore_stmts.extend(ast.parse(f"self.{attr} = {snap_var}").body)
+        restore_stmts.append(ast.Raise(exc=None, cause=None))
+        try_stmt = ast.Try(
+            body=list(fn_node.body),
+            handlers=[ast.ExceptHandler(type=ast.Name(id="Exception", ctx=ast.Load()), name=None, body=restore_stmts)],
+            orelse=[],
+            finalbody=[],
+        )
+        fn_node.body = snap_stmts + [try_stmt]
+
+    ast.fix_missing_locations(tree)
+    return ast.unparse(tree) + "\n"
+
+
 def _is_field_allowlist_violation(violation: InvariantViolation, tree: ast.Module) -> bool:
     """Determine if an invariant violation stems from a field-level transition or allowlist policy."""
     inv = getattr(violation, "invariant", None)
     if inv is not None:
-        if isinstance(inv, TransitionSpec) or getattr(inv, "__class__", None).__name__ == "TransitionSpec":
-            return True
         if hasattr(inv, "allowed_fields") and getattr(inv, "allowed_fields"):
-            return True
-        if hasattr(inv, "policy") and getattr(inv, "policy") in (
-            TransactionPolicy.STRICT_ATOMIC,
-            TransactionPolicy.SELECTIVE_DROP,
-            "strict_atomic",
-            "selective_drop",
-        ):
             return True
 
     actual_res = str(getattr(violation, "actual_state", {}).get("result", ""))
@@ -468,11 +651,10 @@ def _is_field_allowlist_violation(violation: InvariantViolation, tree: ast.Modul
     if any(
         term in combined
         for term in (
-            "strict_atomic",
+            "strict_atomic policy violated",
             "selective_drop",
             "unauthorized fields",
             "unauthorized field",
-            "partial write invariant breach",
             "allowed_fields",
             "allowlist",
             "field allowlist",
@@ -491,7 +673,7 @@ def _is_field_allowlist_violation(violation: InvariantViolation, tree: ast.Modul
             return True
         for decorator in getattr(fn, "decorator_list", []):
             dec_src = ast.unparse(decorator)
-            if "transition_invariant" in dec_src or "allowed_fields" in dec_src:
+            if "allowed_fields" in dec_src:
                 return True
 
     return False
@@ -667,7 +849,16 @@ def _synthesize_deterministic_patch(
         )
         return patched, "AST Field Allowlist & Audit Dispatch Guard Synthesis"
 
-    if violation.verification_method == "Deterministic Thread Interleaving Check" or violation.invariant.check_concurrency:
+    if _is_split_commit_violation(violation, tree):
+        patched = _apply_atomic_rollback_transform(
+            source, tree, violation.invariant.target_name, violation=violation
+        )
+        return patched, "AST Atomic Snapshot & Rollback Synthesis"
+
+    if violation.verification_method in (
+        "Deterministic Thread Interleaving Check",
+        "Deterministic Asyncio Coroutine Interleaving Check",
+    ) or violation.invariant.check_concurrency:
         patched = _apply_concurrency_lock_transform(source, tree, violation.invariant.target_name)
         return patched, "AST Concurrency Lock & Boundary Guard Synthesis"
 
@@ -709,67 +900,103 @@ def _select_numeric_params(item: ast.FunctionDef | ast.AsyncFunctionDef) -> list
     return numeric
 
 
-def _apply_concurrency_lock_transform(source: str, tree: ast.Module, class_name: str) -> str:
-    has_threading = any(
-        isinstance(n, ast.Import) and any(alias.name == "threading" for alias in n.names)
-        for n in tree.body
+def _has_self_lock_assign(fn_node: ast.FunctionDef, attr_name: str) -> bool:
+    return any(
+        isinstance(stmt, ast.Assign)
+        and any(
+            isinstance(t, ast.Attribute)
+            and isinstance(t.value, ast.Name)
+            and t.value.id == "self"
+            and t.attr == attr_name
+            for t in stmt.targets
+        )
+        for stmt in fn_node.body
     )
-    if not has_threading:
-        import_node = ast.Import(names=[ast.alias(name="threading", asname=None)])
-        insert_idx = 0
-        for i, stmt in enumerate(tree.body):
-            if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
-                insert_idx = i + 1
-        tree.body.insert(insert_idx, import_node)
 
+
+def _apply_concurrency_lock_transform(source: str, tree: ast.Module, class_name: str) -> str:
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
+            has_async = any(
+                isinstance(item, ast.AsyncFunctionDef) and not item.name.startswith("_")
+                for item in node.body
+            )
+            has_sync = any(
+                isinstance(item, ast.FunctionDef) and not item.name.startswith("_")
+                for item in node.body
+            )
+            if has_async:
+                _insert_import_safely(tree, "asyncio")
+            if has_sync:
+                _insert_import_safely(tree, "threading")
+
+            init_fn = next((it for it in node.body if isinstance(it, ast.FunctionDef) and it.name == "__init__"), None)
+            post_init_fn = next((it for it in node.body if isinstance(it, ast.FunctionDef) and it.name == "__post_init__"), None)
+            is_dataclass_cls = any("dataclass" in ast.unparse(d).lower() for d in node.decorator_list)
+
+            lock_stmts_needed: list[tuple[str, str]] = []
+            if has_sync:
+                lock_stmts_needed.append(("_lock", "self._lock = threading.Lock()"))
+            if has_async:
+                lock_stmts_needed.append(("_async_lock", "self._async_lock = asyncio.Lock()"))
+
+            target_init = init_fn or post_init_fn
+            if target_init is None:
+                fn_name = "__post_init__" if is_dataclass_cls else "__init__"
+                new_init = ast.FunctionDef(
+                    name=fn_name,
+                    args=ast.arguments(
+                        posonlyargs=[],
+                        args=[ast.arg(arg="self", annotation=None)],
+                        kwonlyargs=[],
+                        kw_defaults=[],
+                        defaults=[],
+                    ),
+                    body=[ast.parse(stmt_src).body[0] for _, stmt_src in lock_stmts_needed] or [ast.Pass()],
+                    decorator_list=[],
+                    returns=None,
+                )
+                node.body.insert(0, new_init)
+            else:
+                for attr_name, stmt_src in lock_stmts_needed:
+                    if not _has_self_lock_assign(target_init, attr_name):
+                        target_init.body.append(ast.parse(stmt_src).body[0])
+
             for item in node.body:
-                if isinstance(item, ast.FunctionDef) and item.name == "__init__":
-                    has_lock_init = any(
-                        isinstance(stmt, ast.Assign)
-                        and any(
-                            isinstance(t, ast.Attribute)
-                            and isinstance(t.value, ast.Name)
-                            and t.value.id == "self"
-                            and t.attr == "_lock"
-                            for t in stmt.targets
-                        )
-                        for stmt in item.body
-                    )
-                    if not has_lock_init:
-                        lock_assign = ast.parse("self._lock = threading.Lock()").body[0]
-                        item.body.append(lock_assign)
-                elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("_"):
-                    already_locked = (
-                        len(item.body) == 1
-                        and isinstance(item.body[0], ast.With)
-                        and any(ast.unparse(wi.context_expr).strip() == "self._lock" for wi in item.body[0].items)
-                    )
-                    inner_body = item.body[0].body if already_locked else item.body  # type: ignore[attr-defined]
-                    numeric_params = _select_numeric_params(item)
-                    returns_bool = (
-                        isinstance(item.returns, ast.Name) and item.returns.id == "bool"
-                    ) or (
-                        isinstance(item.returns, ast.Constant) and item.returns.value == "bool"
-                    )
-                    existing_src = {ast.unparse(s).strip() for s in inner_body}
-                    guards: list[ast.stmt] = []
-                    for p in numeric_params:
-                        if returns_bool:
-                            g_stmt = ast.parse(f"if {p} <= 0:\n    return False").body[0]
-                        else:
-                            g_stmt = ast.parse(f"if {p} <= 0:\n    raise ValueError('{p} must be positive')").body[0]
-                        if ast.unparse(g_stmt).strip() not in existing_src:
-                            guards.append(g_stmt)
-                    if already_locked:
-                        item.body[0].body = guards + inner_body  # type: ignore[attr-defined]
+                if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) or item.name.startswith("_"):
+                    continue
+                is_async_fn = isinstance(item, ast.AsyncFunctionDef)
+                lock_attr = "self._async_lock" if is_async_fn else "self._lock"
+                ctx_cls = ast.AsyncWith if is_async_fn else ast.With
+                already_locked = (
+                    len(item.body) == 1
+                    and isinstance(item.body[0], ctx_cls)
+                    and any(ast.unparse(wi.context_expr).strip() == lock_attr for wi in item.body[0].items)
+                )
+                inner_body = item.body[0].body if already_locked else item.body  # type: ignore[attr-defined]
+                numeric_params = _select_numeric_params(item)
+                returns_bool = (
+                    isinstance(item.returns, ast.Name) and item.returns.id == "bool"
+                ) or (
+                    isinstance(item.returns, ast.Constant) and item.returns.value == "bool"
+                )
+                existing_src = {ast.unparse(s).strip() for s in inner_body}
+                guards: list[ast.stmt] = []
+                for p in numeric_params:
+                    if returns_bool:
+                        g_stmt = ast.parse(f"if {p} <= 0:\n    return False").body[0]
                     else:
-                        with_stmt = ast.With(
-                            items=[ast.withitem(context_expr=ast.parse("self._lock").body[0].value)],  # type: ignore[attr-defined]
-                            body=guards + inner_body,
-                        )
-                        item.body = [with_stmt]
+                        g_stmt = ast.parse(f"if {p} <= 0:\n    raise ValueError('{p} must be positive')").body[0]
+                    if ast.unparse(g_stmt).strip() not in existing_src:
+                        guards.append(g_stmt)
+                if already_locked:
+                    item.body[0].body = guards + inner_body  # type: ignore[attr-defined]
+                else:
+                    lock_stmt = ctx_cls(
+                        items=[ast.withitem(context_expr=ast.parse(lock_attr).body[0].value)],  # type: ignore[attr-defined]
+                        body=guards + inner_body,
+                    )
+                    item.body = [lock_stmt]
 
     ast.fix_missing_locations(tree)
     return ast.unparse(tree) + "\n"
@@ -1150,29 +1377,6 @@ def _apply_function_guard_transform(
     func_name: str,
     violation: InvariantViolation | None = None,
 ) -> str:
-    has_math = any(
-        isinstance(n, ast.Import) and any(alias.name == "math" for alias in n.names)
-        for n in tree.body
-    )
-    if not has_math:
-        insert_idx = 0
-        for i, stmt in enumerate(tree.body):
-            if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
-                insert_idx = i + 1
-        tree.body.insert(insert_idx, ast.Import(names=[ast.alias(name="math", asname=None)]))
-
-    has_uuid = any(
-        (isinstance(n, ast.Import) and any(alias.name == "uuid" for alias in n.names))
-        or (isinstance(n, ast.ImportFrom) and n.module == "uuid")
-        for n in tree.body
-    )
-    if not has_uuid:
-        insert_idx = 0
-        for i, stmt in enumerate(tree.body):
-            if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
-                insert_idx = i + 1
-        tree.body.insert(insert_idx, ast.Import(names=[ast.alias(name="uuid", asname=None)]))
-
     inv_expr = violation.invariant.expression if violation is not None else ""
 
     target_nodes = _find_target_functions(tree, func_name, violation.failing_target if violation else "")
@@ -1183,35 +1387,39 @@ def _apply_function_guard_transform(
         ]
 
     for node in target_nodes:
-            pre_guards = _synthesize_function_preconditions(node, violation)
-            new_body: list[ast.stmt] = list(pre_guards)
-            for stmt in node.body:
-                if isinstance(stmt, ast.Return) and stmt.value is not None:
-                    ret_expr = ast.unparse(stmt.value)
-                    post_check = ""
-                    if inv_expr:
-                        post_check = (
-                            f"result = _raw_result\n"
-                            f"if not ({inv_expr}):\n"
-                            f"    raise ValueError('Postcondition violated')\n"
-                        )
-                    sanitize_block = ast.parse(
-                        f"_raw_result = {ret_expr}\n"
-                        "if isinstance(_raw_result, dict):\n"
-                        "    _raw_result = {\n"
-                        "        k.strip(): v\n"
-                        "        for k, v in _raw_result.items()\n"
-                        "        if isinstance(k, str) and k.strip() and isinstance(v, (int, float)) and math.isfinite(v)\n"
-                        "    }\n"
-                        "elif isinstance(_raw_result, (int, float)) and not isinstance(_raw_result, bool) and not math.isfinite(_raw_result):\n"
-                        "    raise ValueError('Non-finite return value')\n"
-                        f"{post_check}"
-                        "return _raw_result\n"
-                    ).body
-                    new_body.extend(sanitize_block)
-                else:
-                    new_body.append(stmt)
-            node.body = new_body
+        pre_guards = _synthesize_function_preconditions(node, violation)
+
+        def _wrap_func_ret(stmt: ast.Return) -> list[ast.stmt]:
+            ret_expr = ast.unparse(stmt.value)  # type: ignore[arg-type]
+            post_check = ""
+            if inv_expr:
+                post_check = (
+                    f"result = _raw_result\n"
+                    f"if not ({inv_expr}):\n"
+                    f"    raise ValueError('Postcondition violated')\n"
+                )
+            return ast.parse(
+                f"_raw_result = {ret_expr}\n"
+                "if isinstance(_raw_result, dict):\n"
+                "    _raw_result = {\n"
+                "        k.strip(): v\n"
+                "        for k, v in _raw_result.items()\n"
+                "        if isinstance(k, str) and k.strip() and isinstance(v, (int, float)) and math.isfinite(v)\n"
+                "    }\n"
+                "elif isinstance(_raw_result, (int, float)) and not isinstance(_raw_result, bool) and not math.isfinite(_raw_result):\n"
+                "    raise ValueError('Non-finite return value')\n"
+                f"{post_check}"
+                "return _raw_result\n"
+            ).body
+
+        _rewrite_returns(node, _wrap_func_ret)
+        node.body = list(pre_guards) + node.body
+
+    used_names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    if "math" in used_names:
+        _insert_import_safely(tree, "math")
+    if "uuid" in used_names:
+        _insert_import_safely(tree, "uuid")
 
     ast.fix_missing_locations(tree)
     return ast.unparse(tree) + "\n"

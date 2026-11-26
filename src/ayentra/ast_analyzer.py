@@ -13,6 +13,8 @@ class CandidateSuggestion:
     rationale: str
     lineno: int
     label: str = "Candidate Suggestion (Requires Developer Approval)"
+    severity: str = "medium"
+    category: str = "invariant"
 
 
 @dataclass
@@ -75,12 +77,17 @@ def _analyze_class(node: ast.ClassDef, result: ASTAnalysisResult) -> None:
                 attrs_mutated.add(child.attr)
             elif isinstance(child.ctx, ast.Load):
                 attrs_read.add(child.attr)
-            if "lock" in child.attr.lower():
+            if "lock" in child.attr.lower() or "semaphore" in child.attr.lower():
                 has_lock = True
-        elif isinstance(child, ast.With):
+        elif isinstance(child, (ast.With, ast.AsyncWith)):
             for item in child.items:
-                if "lock" in ast.unparse(item.context_expr).lower():
+                ctx_low = ast.unparse(item.context_expr).lower()
+                if any(tok in ctx_low for tok in ("lock", "rlock", "semaphore")):
                     has_lock = True
+        elif isinstance(child, ast.Call):
+            call_src = ast.unparse(child.func).lower()
+            if call_src in {"asyncio.lock", "threading.lock", "threading.rlock", "threading.semaphore", "rlock", "semaphore"}:
+                has_lock = True
 
     result.mutated_attributes[node.name] = attrs_mutated
     result.has_lock_synchronization[node.name] = has_lock
@@ -130,16 +137,67 @@ def _analyze_class(node: ast.ClassDef, result: ASTAnalysisResult) -> None:
             )
 
     rmw_attrs = attrs_read.intersection(attrs_mutated) - {"_lock", "lock"}
-    if rmw_attrs and not has_lock:
+    # Exclude attributes only assigned inside __init__ so read-only value objects do not trigger RMW alerts
+    runtime_mutated: set[str] = set()
+    for method in node.body:
+        if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name != "__init__":
+            for child in ast.walk(method):
+                if (
+                    isinstance(child, ast.Attribute)
+                    and isinstance(child.value, ast.Name)
+                    and child.value.id == "self"
+                    and isinstance(child.ctx, ast.Store)
+                ):
+                    runtime_mutated.add(child.attr)
+    rmw_attrs = attrs_read.intersection(runtime_mutated) - {"_lock", "lock"}
+    has_check_then_act = False
+    for method in node.body:
+        if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and not method.name.startswith("_"):
+            for stmt in ast.walk(method):
+                if isinstance(stmt, ast.If):
+                    reads_self = any(
+                        isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"
+                        for n in ast.walk(stmt.test)
+                    )
+                    mutates_self = any(
+                        isinstance(n, (ast.AugAssign, ast.Assign))
+                        and any(
+                            isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"
+                            for t in ([n.target] if isinstance(n, ast.AugAssign) else n.targets)
+                        )
+                        for b in stmt.body
+                        for n in ast.walk(b)
+                    )
+                    if reads_self and mutates_self:
+                        has_check_then_act = True
+                        break
+    if (rmw_attrs or has_check_then_act) and not has_lock:
+        detail = sorted(rmw_attrs) if rmw_attrs else ["state"]
         result.suggestions.append(
             CandidateSuggestion(
                 target_name=node.name,
                 kind="class",
                 suggested_expression=f"@invariant(..., check_concurrency=True) on {node.name}",
-                rationale=f"Read-modify-write mutations on {sorted(rmw_attrs)} without lock synchronization.",
+                rationale=f"Unsynchronized check-then-act / read-modify-write mutations on {detail} without lock synchronization.",
                 lineno=node.lineno,
+                severity="high",
+                category="concurrency",
             )
         )
+
+
+def _is_sql_interpolation(arg: ast.expr) -> bool:
+    sql_keywords = ("select ", "insert ", "update ", "delete ", "drop ", "alter ")
+    if isinstance(arg, ast.JoinedStr):
+        text = "".join(v.value for v in arg.values if isinstance(v, ast.Constant) and isinstance(v.value, str)).lower()
+        return any(kw in text for kw in sql_keywords)
+    if isinstance(arg, ast.BinOp) and isinstance(arg.op, (ast.Mod, ast.Add)):
+        src = ast.unparse(arg).lower()
+        return any(kw in src for kw in sql_keywords)
+    if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute) and arg.func.attr == "format":
+        src = ast.unparse(arg.func.value).lower()
+        return any(kw in src for kw in sql_keywords)
+    return False
 
 
 def _analyze_function(
@@ -149,11 +207,15 @@ def _analyze_function(
 ) -> None:
     qualname = f"{parent_class}.{node.name}" if parent_class else node.name
     explicit = _extract_invariant_decorators(node, qualname, result)
-    param_names = {a.arg for a in node.args.args if a.arg != "self"}
+    is_async = isinstance(node, ast.AsyncFunctionDef)
+    all_params = list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)
+    param_names = {a.arg for a in all_params if a.arg != "self"}
     optional_params: set[str] = set()
     str_params: set[str] = set()
     decimal_params: set[str] = set()
-    for param in node.args.args:
+    float_money_params: list[tuple[str, int]] = []
+    money_tokens = ("balance", "amount", "price", "fee", "tax", "cost", "revenue", "usd", "eur", "inr")
+    for param in all_params:
         if param.arg == "self" or param.annotation is None:
             continue
         ann_src = ast.unparse(param.annotation)
@@ -163,6 +225,22 @@ def _analyze_function(
             str_params.add(param.arg)
         if "Decimal" in ann_src:
             decimal_params.add(param.arg)
+        if ann_src.strip() == "float" and any(tok in param.arg.lower() for tok in money_tokens):
+            float_money_params.append((param.arg, param.lineno))
+
+    for d_node in [d for d in list(node.args.defaults) + list(node.args.kw_defaults) if d is not None]:
+        if isinstance(d_node, (ast.List, ast.Dict, ast.Set)):
+            result.suggestions.append(
+                CandidateSuggestion(
+                    target_name=qualname,
+                    kind="function",
+                    suggested_expression="Use default=None with fresh container copy inside function",
+                    rationale=f"Mutable default argument ({type(d_node).__name__.lower()}) shared across calls at line {d_node.lineno}.",
+                    lineno=d_node.lineno,
+                    severity="high",
+                    category="state-isolation",
+                )
+            )
 
     uses_float_cast = False
     checks_isfinite = False
@@ -182,25 +260,38 @@ def _analyze_function(
     none_checked_params: set[str] = set()
     attr_accesses: list[tuple[str, str, int]] = []
     mass_assignment_nodes: list[tuple[str, int]] = []
+    blocking_async_calls: list[tuple[str, int]] = []
+    unchecked_parsers: list[tuple[str, str, int]] = []
+    sql_injection_lines: list[int] = []
+    naive_datetime_lines: list[int] = []
 
     for child in ast.walk(node):
         if isinstance(child, ast.ExceptHandler):
             if child.type is None:
                 has_value_error_handler = True
-            elif isinstance(child.type, ast.Name) and child.type.id in {"ValueError", "Exception", "BaseException"}:
+            elif isinstance(child.type, ast.Name) and child.type.id in {"ValueError", "Exception", "BaseException", "JSONDecodeError", "InvalidOperation"}:
+                has_value_error_handler = True
+            elif isinstance(child.type, ast.Attribute) and child.type.attr in {"JSONDecodeError", "InvalidOperation"}:
                 has_value_error_handler = True
             elif isinstance(child.type, ast.Tuple) and any(
-                isinstance(e, ast.Name) and e.id in {"ValueError", "Exception", "BaseException"}
+                (isinstance(e, ast.Name) and e.id in {"ValueError", "Exception", "BaseException", "JSONDecodeError", "InvalidOperation"})
+                or (isinstance(e, ast.Attribute) and e.attr in {"JSONDecodeError", "InvalidOperation"})
                 for e in child.type.elts
             ):
                 has_value_error_handler = True
         elif isinstance(child, ast.Call):
+            call_src = ast.unparse(child.func)
+            if is_async:
+                if call_src in {"time.sleep", "threading.Lock", "urllib.request.urlopen"} or call_src.startswith("requests."):
+                    blocking_async_calls.append((call_src, child.lineno))
             if isinstance(child.func, ast.Name):
                 if child.func.id == "float":
                     uses_float_cast = True
                 elif child.func.id == "Decimal":
                     uses_decimal_or_round = True
                     decimal_line = child.lineno
+                    if child.args and isinstance(child.args[0], ast.Name) and child.args[0].id in str_params:
+                        unchecked_parsers.append(("Decimal", child.args[0].id, child.lineno))
                 elif child.func.id == "round" and len(child.args) >= 2:
                     uses_decimal_or_round = True
                     decimal_line = child.lineno
@@ -228,6 +319,32 @@ def _analyze_function(
                     decimal_line = child.lineno
                 elif child.func.attr == "get" and isinstance(child.func.value, ast.Name):
                     get_vars.add(child.func.value.id)
+                elif child.func.attr == "execute" and child.args and _is_sql_interpolation(child.args[0]):
+                    sql_injection_lines.append(child.lineno)
+                elif (
+                    child.func.attr in {"now", "utcnow"}
+                    and isinstance(child.func.value, ast.Name)
+                    and child.func.value.id == "datetime"
+                    and not child.args
+                    and not any(kw.arg == "tz" for kw in child.keywords)
+                ):
+                    naive_datetime_lines.append(child.lineno)
+                elif (
+                    child.func.attr == "loads"
+                    and isinstance(child.func.value, ast.Name)
+                    and child.func.value.id == "json"
+                    and child.args
+                    and isinstance(child.args[0], ast.Name)
+                    and child.args[0].id in str_params
+                ):
+                    unchecked_parsers.append(("json.loads", child.args[0].id, child.lineno))
+                elif (
+                    child.func.attr == "fromisoformat"
+                    and child.args
+                    and isinstance(child.args[0], ast.Name)
+                    and child.args[0].id in str_params
+                ):
+                    unchecked_parsers.append(("datetime.fromisoformat", child.args[0].id, child.lineno))
                 elif child.func.attr == "update":
                     val = child.func.value
                     if (
@@ -456,5 +573,76 @@ def _analyze_function(
                 suggested_expression=f"@transition_invariant(..., policy=TransactionPolicy.STRICT_ATOMIC) on {qualname}",
                 rationale=f"State mutation on 'self.{attr_name}' at line {m_line} precedes validation exception at line {r_line} without atomic rollback (split-commit leak).",
                 lineno=m_line,
+                severity="high",
+                category="transaction-safety",
+            )
+        )
+
+    for call_src, b_line in blocking_async_calls:
+        result.suggestions.append(
+            CandidateSuggestion(
+                target_name=qualname,
+                kind="function",
+                suggested_expression="Replace blocking call with await asyncio.sleep / asyncio.Lock / async client",
+                rationale=f"Blocking call '{call_src}' inside async coroutine stalls the event loop at line {b_line}.",
+                lineno=b_line,
+                severity="high",
+                category="async-concurrency",
+            )
+        )
+
+    for p_name, f_line in float_money_params:
+        result.suggestions.append(
+            CandidateSuggestion(
+                target_name=qualname,
+                kind="function",
+                suggested_expression=f"isinstance({p_name}, Decimal) and {p_name}.is_finite()",
+                rationale=f"Financial parameter '{p_name}' uses binary float at line {f_line}; prefer decimal.Decimal for exact currency math.",
+                lineno=f_line,
+                severity="high",
+                category="financial-precision",
+            )
+        )
+
+    if not has_value_error_handler:
+        seen_parsers: set[tuple[str, str]] = set()
+        for fn_lbl, p_name, p_line in unchecked_parsers:
+            if (fn_lbl, p_name) not in seen_parsers:
+                seen_parsers.add((fn_lbl, p_name))
+                result.suggestions.append(
+                    CandidateSuggestion(
+                        target_name=qualname,
+                        kind="function",
+                        suggested_expression=f"isinstance({p_name}, str) and len({p_name}.strip()) > 0",
+                        rationale=f"Unchecked {fn_lbl}() on string parameter '{p_name}' at line {p_line} without ValueError/decode error handling.",
+                        lineno=p_line,
+                        severity="medium",
+                        category="input-validation",
+                    )
+                )
+
+    for sql_line in sql_injection_lines:
+        result.suggestions.append(
+            CandidateSuggestion(
+                target_name=qualname,
+                kind="function",
+                suggested_expression="Use parameterized SQL placeholders instead of dynamic string interpolation",
+                rationale=f"Dynamic SQL string interpolation passed to .execute() at line {sql_line}.",
+                lineno=sql_line,
+                severity="critical",
+                category="security",
+            )
+        )
+
+    for dt_line in naive_datetime_lines:
+        result.suggestions.append(
+            CandidateSuggestion(
+                target_name=qualname,
+                kind="function",
+                suggested_expression="datetime.now(timezone.utc)",
+                rationale=f"Naive datetime call without explicit timezone at line {dt_line}.",
+                lineno=dt_line,
+                severity="low",
+                category="time-safety",
             )
         )

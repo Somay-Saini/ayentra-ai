@@ -262,9 +262,10 @@ def test_check_sarif_export_file_and_schema(tmp_path: Path) -> None:
     assert data["version"] == "2.1.0"
     assert len(data["runs"]) == 1
 
+    from ayentra import __version__
     driver = data["runs"][0]["tool"]["driver"]
     assert driver["name"] == "Ayentra"
-    assert driver["version"] == "1.0.0"
+    assert driver["version"] == __version__
     assert len(driver["rules"]) >= 1
     assert driver["rules"][0]["id"] == "AYENTRA001"
 
@@ -1273,8 +1274,8 @@ def test_dogfood_cli_all_patterns_and_json_receipt_schema(
     }
     assert set(data.keys()) == expected_top_keys
 
-    # Verify real-world targets are scanned (including new transition example)
-    assert data["total_patterns_scanned"] in (7, 8)
+    # Verify real-world targets and curated patterns are scanned
+    assert data["total_patterns_scanned"] >= 10
     assert data["total_cases_evaluated"] > 0
     assert data["violations_found"] == len(data["findings"])
     assert data["violations_found"] >= 1
@@ -1283,6 +1284,7 @@ def test_dogfood_cli_all_patterns_and_json_receipt_schema(
     assert isinstance(data["timestamp"], str) and len(data["timestamp"]) > 0
 
     expected_targets = {
+        "agent_decision_evaluator",
         "customer_pilot",
         "data_parser",
         "inventory_ledger",
@@ -1290,6 +1292,9 @@ def test_dogfood_cli_all_patterns_and_json_receipt_schema(
         "celery_task_queue",
         "redis_token_bucket",
         "requests_connection_pool",
+        "async_wallet_race",
+        "split_commit_refund",
+        "decimal_fee_divider",
     }
 
     expected_finding_keys = {

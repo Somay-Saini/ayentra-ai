@@ -56,6 +56,9 @@ class InvariantSpec:
     description: str = ""
     check_concurrency: bool = False
     domain_bounds: dict[str, Any] = field(default_factory=dict)
+    requires: str = ""
+    check_idempotency: bool = False
+    check_determinism: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,31 @@ class TransitionSpec:
     allowed_fields: dict[str, list[str]] = field(default_factory=dict)
     description: str = ""
     domain_bounds: dict[str, Any] = field(default_factory=dict)
+    requires: str = ""
+
+
+def requires(
+    expression: str,
+    *,
+    description: str = "",
+) -> Callable[[Any], Any]:
+    """Attach an explicit precondition filter to a class or function."""
+    if not isinstance(expression, str) or not expression.strip():
+        raise ValueError("Precondition expression must be a non-empty string.")
+
+    def decorator(obj: Any) -> Any:
+        existing: list[str] = list(getattr(obj, "__ayentra_preconditions__", []))
+        expr = expression.strip()
+        if expr not in existing:
+            existing.append(expr)
+        setattr(obj, "__ayentra_preconditions__", existing)
+        if description:
+            descs: dict[str, str] = dict(getattr(obj, "__ayentra_precondition_descriptions__", {}))
+            descs[expr] = description
+            setattr(obj, "__ayentra_precondition_descriptions__", descs)
+        return obj
+
+    return decorator
 
 
 def invariant(
@@ -76,6 +104,9 @@ def invariant(
     *,
     description: str = "",
     check_concurrency: bool = False,
+    requires: str = "",
+    check_idempotency: bool = False,
+    check_determinism: bool = False,
 ) -> Callable[[Any], Any]:
     """Attach an explicit behavioral invariant to a class or function."""
     if not isinstance(expression, str) or not expression.strip():
@@ -101,6 +132,9 @@ def invariant(
             description=description,
             check_concurrency=check_concurrency,
             domain_bounds=bounds,
+            requires=requires.strip(),
+            check_idempotency=check_idempotency,
+            check_determinism=check_determinism,
         )
         existing.append(spec)
         setattr(obj, "__ayentra_invariants__", existing)
@@ -115,6 +149,7 @@ def transition_invariant(
     policy: TransactionPolicy | str = TransactionPolicy.STRICT_ATOMIC,
     allowed_fields: dict[str, list[str]] | None = None,
     description: str = "",
+    requires: str = "",
 ) -> Callable[[Any], Any]:
     """Attach an explicit state transition invariant with transaction policy semantics."""
     if not isinstance(expression, str) or not expression.strip():
@@ -160,6 +195,7 @@ def transition_invariant(
             allowed_fields=norm_allowed_fields,
             description=description,
             domain_bounds=bounds,
+            requires=requires.strip(),
         )
         existing.append(spec)
         setattr(obj, "__ayentra_transitions__", existing)
@@ -186,6 +222,9 @@ def domain(**bounds: Any) -> Callable[[Any], Any]:
                     description=inv.description,
                     check_concurrency=inv.check_concurrency,
                     domain_bounds=current,
+                    requires=inv.requires,
+                    check_idempotency=inv.check_idempotency,
+                    check_determinism=inv.check_determinism,
                 )
                 for inv in getattr(obj, "__ayentra_invariants__")
             ]
@@ -202,6 +241,7 @@ def domain(**bounds: Any) -> Callable[[Any], Any]:
                     allowed_fields=t.allowed_fields,
                     description=t.description,
                     domain_bounds=current,
+                    requires=t.requires,
                 )
                 for t in getattr(obj, "__ayentra_transitions__")
             ]
@@ -220,19 +260,46 @@ def _find_toml_file(target_filepath: str, toml_path: Path | None = None) -> Path
         if cand.is_file():
             return cand
         cand_pyproject = parent / "pyproject.toml"
-        if cand_pyproject.is_file() and cand.is_file():
-            return cand
+        if cand_pyproject.is_file():
+            try:
+                pdata = tomllib.loads(cand_pyproject.read_text(encoding="utf-8"))
+                ay_sec = pdata.get("tool", {}).get("ayentra", {})
+                if isinstance(ay_sec, dict) and (ay_sec.get("invariants") or ay_sec.get("transitions")):
+                    return cand_pyproject
+            except Exception:
+                pass
     return None
 
 
+def _matches_target_file(file_match: str, target_filepath: str) -> bool:
+    if not file_match:
+        return True
+    norm_match = file_match.replace("\\", "/").lstrip("./")
+    norm_target = Path(target_filepath).resolve().as_posix()
+    if "/" in norm_match:
+        return norm_target == norm_match or norm_target.endswith("/" + norm_match)
+    return Path(norm_match).name == Path(target_filepath).name
+
+
+def _extract_toml_section_list(data: dict[str, Any], resolved_toml: Path, key: str) -> list[Any]:
+    if resolved_toml.name == "pyproject.toml":
+        tool_ay = data.get("tool", {}).get("ayentra", {})
+        if isinstance(tool_ay, dict):
+            entries = tool_ay.get(key, [])
+            return entries if isinstance(entries, list) else []
+        return []
+    entries = data.get(key, [])
+    return entries if isinstance(entries, list) else []
+
+
 def load_toml_invariants(toml_path: Path, target_filepath: str) -> list[InvariantSpec]:
-    """Load explicit invariants defined in an ayentra.toml specification file."""
+    """Load explicit invariants defined in an ayentra.toml or pyproject.toml file."""
     resolved_toml = _find_toml_file(target_filepath, toml_path)
     if not resolved_toml:
         return []
     data = tomllib.loads(resolved_toml.read_text(encoding="utf-8"))
     specs: list[InvariantSpec] = []
-    for entry in data.get("invariants", []):
+    for entry in _extract_toml_section_list(data, resolved_toml, "invariants"):
         if not isinstance(entry, dict):
             continue
         expr = entry.get("expression")
@@ -240,7 +307,7 @@ def load_toml_invariants(toml_path: Path, target_filepath: str) -> list[Invarian
         if not expr or not target or not isinstance(expr, str) or not isinstance(target, str):
             continue
         file_match = str(entry.get("file", "")).strip()
-        if file_match and Path(file_match).name != Path(target_filepath).name:
+        if not _matches_target_file(file_match, target_filepath):
             continue
         specs.append(
             InvariantSpec(
@@ -252,19 +319,22 @@ def load_toml_invariants(toml_path: Path, target_filepath: str) -> list[Invarian
                 description=str(entry.get("description", "")),
                 check_concurrency=bool(entry.get("check_concurrency", False)),
                 domain_bounds=dict(entry.get("domain", {})),
+                requires=str(entry.get("requires", "")).strip(),
+                check_idempotency=bool(entry.get("check_idempotency", False)),
+                check_determinism=bool(entry.get("check_determinism", False)),
             )
         )
     return specs
 
 
 def load_toml_transitions(toml_path: Path, target_filepath: str) -> list[TransitionSpec]:
-    """Load explicit transition invariants defined in an ayentra.toml specification file."""
+    """Load explicit transition invariants defined in an ayentra.toml or pyproject.toml file."""
     resolved_toml = _find_toml_file(target_filepath, toml_path)
     if not resolved_toml:
         return []
     data = tomllib.loads(resolved_toml.read_text(encoding="utf-8"))
     transitions: list[TransitionSpec] = []
-    for entry in data.get("transitions", []):
+    for entry in _extract_toml_section_list(data, resolved_toml, "transitions"):
         if not isinstance(entry, dict):
             continue
         expr = entry.get("expression")
@@ -272,7 +342,7 @@ def load_toml_transitions(toml_path: Path, target_filepath: str) -> list[Transit
         if not expr or not target or not isinstance(expr, str) or not isinstance(target, str):
             continue
         file_match = str(entry.get("file", "")).strip()
-        if file_match and Path(file_match).name != Path(target_filepath).name:
+        if not _matches_target_file(file_match, target_filepath):
             continue
         policy_str = str(entry.get("policy", "strict_atomic"))
         try:
@@ -298,6 +368,7 @@ def load_toml_transitions(toml_path: Path, target_filepath: str) -> list[Transit
                 allowed_fields=norm_allowed,
                 description=str(entry.get("description", "")),
                 domain_bounds=dict(entry.get("domain", {})),
+                requires=str(entry.get("requires", "")).strip(),
             )
         )
     return transitions

@@ -70,6 +70,45 @@ class RequestsConnectionPool:
     def release_connection(self) -> None:
         self.active_connections -= 1
 """,
+    "async_wallet_race": """import asyncio
+from ayentra.contracts import domain, invariant
+
+@invariant("self.balance >= 0", check_concurrency=True)
+class AsyncWalletService:
+    def __init__(self, balance: int = 10) -> None:
+        self.balance = balance
+
+    @domain(amount=(1, 10))
+    async def withdraw(self, amount: int) -> bool:
+        if self.balance >= amount:
+            await asyncio.sleep(0)
+            self.balance -= amount
+            return True
+        return False
+""",
+    "split_commit_refund": """from ayentra.contracts import TransactionPolicy, domain, transition_invariant
+
+@transition_invariant("self.refunded >= 0 and self.balance >= 0", policy=TransactionPolicy.STRICT_ATOMIC)
+class SplitCommitRefund:
+    def __init__(self, balance: int = 100) -> None:
+        self.balance = balance
+        self.refunded = 0
+
+    @domain(amount=(1, 200))
+    def refund(self, amount: int) -> None:
+        self.refunded += amount
+        if amount > self.balance:
+            raise ValueError("insufficient balance")
+        self.balance -= amount
+""",
+    "decimal_fee_divider": """from decimal import Decimal
+from ayentra.contracts import domain, invariant
+
+@invariant("result >= Decimal('0')")
+@domain(amount="decimal:0.00..500.00", splits="decimal:0.00..10.00")
+def split_fee(amount: Decimal, splits: Decimal) -> Decimal:
+    return amount / splits
+""",
 }
 
 
@@ -142,6 +181,7 @@ def run_dogfood_sweep(
     seed: int = 42,
     max_examples: int = 80,
     repair_hook: Any = None,
+    self_check: bool = False,
 ) -> DogfoodReceipt:
     start_time = time.perf_counter()
     findings: list[DogfoodFinding] = []
@@ -151,7 +191,13 @@ def run_dogfood_sweep(
     temp_dir = Path(tempfile.mkdtemp(prefix="ayentra_dogfood_"))
     try:
         targets_to_check: list[tuple[str, Path]] = []
-        if target is not None:
+        if self_check:
+            pkg_dir = Path(__file__).resolve().parent
+            for mod_name in ("baseline.py", "config.py", "junit.py"):
+                cand = pkg_dir / mod_name
+                if cand.is_file():
+                    targets_to_check.append((cand.stem, cand))
+        elif target is not None:
             resolved = target.resolve()
             if resolved.is_file():
                 targets_to_check.append((resolved.stem, resolved))

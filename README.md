@@ -13,28 +13,33 @@ Ayentra checks whether backend code violates explicitly defined behavioral invar
 
 ## Design Principles & Technical Boundaries
 
-1. **Explicit Invariants First**: AST analysis cannot guess intended business rules. Invariants are declared explicitly via `@invariant(...)` decorators or workspace `ayentra.toml` contracts. Structural hints extracted by the AST analyzer are always labeled `Candidate Suggestion (Requires Developer Approval)` and never enforced automatically.
-2. **Exact Verification Reporting, Strategy Synthesis & Async Coroutine Support**: Ayentra synthesizes property strategies from Python type annotations (including primitives, `decimal.Decimal`, `datetime.date`, `datetime.datetime`, `Optional`/`Union`, `list`, `dict`, `tuple`, `set`, `frozenset`, `Literal`, `Enum`, and nested `@dataclass` types), executes both synchronous callables and `async def` coroutine functions and methods (including AST candidate invariant extraction and sandbox guard repair for `async def`, `Decimal` zero-division, and date/datetime order bounds), and reports the exact verification method (`Property-Based Shrinking via Hypothesis` or `Deterministic Thread Interleaving Check`), the exact number of cases or schedules evaluated, the tested input domain bounds, and the deterministic `--seed`.
-3. **Minimal Reproducible Counterexamples & Concurrency Interleaving**: When an invariant fails, Ayentra shrinks the failing input vector or concurrent schedule to its smallest reproducible form. For `@invariant(..., check_concurrency=True)` class invariants, Ayentra explores barrier-synchronized thread schedules with line-level preemption (`sys.settrace`) across single-argument, multi-argument, and cross-method calls (e.g., concurrent `deposit`/`withdraw` or `reserve`/`release` pairs) to expose TOCTOU race conditions.
-4. **Non-Destructive Sandbox Patch Verification**: Ayentra never overwrites source files silently. It synthesizes a candidate unified diff, applies it inside an isolated temporary directory copy, and runs three checks:
-   - Replay of the exact failing counterexample
-   - Full property-based and concurrency invariant sweep
-   - The project's existing `pytest` regression suite
-5. **Deterministic Execution Receipts**: Outputs a `VerificationReport` JSON receipt containing the SHA-256 digest of the source file, seed, domain bounds, pass/fail counts, and actual measured execution time in milliseconds.
+1. **Explicit Invariants First**: AST analysis cannot guess intended business rules. Invariants are declared explicitly via `@invariant(...)`, `@requires(...)` preconditions, `check_idempotency` / `check_determinism` flags, or workspace `ayentra.toml` / `pyproject.toml` `[tool.ayentra]` contracts. Structural hints extracted by the AST analyzer are always labeled `Candidate Suggestion (Requires Developer Approval)` and never enforced automatically.
+2. **Exact Verification Reporting, Strategy Synthesis & Async Coroutine Support**: Ayentra synthesizes property strategies from Python type annotations (primitives, `decimal.Decimal`, `datetime.date`, `datetime.datetime`, `datetime.timedelta`, `Optional`/`Union`, `list`, `dict`, `tuple`, `set`, `frozenset`, `Literal`, `Enum`, `NewType`, `Annotated`, `Final`, `TypedDict`, `NamedTuple`, `Sequence`, `Mapping`, `AbstractSet`, and nested `@dataclass` types), executes both synchronous callables and `async def` coroutines (including AST candidate invariant extraction and sandbox guard repair for `async def`, `asyncio.Lock` synchronization, atomic split-commit rollback, `Decimal` zero-division, and date/datetime order bounds), and reports the exact verification method, evaluated cases/schedules, tested domain bounds, and deterministic `--seed`.
+3. **Minimal Reproducible Counterexamples & Concurrency Interleaving**: When an invariant fails, Ayentra shrinks the failing input vector or concurrent schedule to its smallest reproducible form. For `@invariant(..., check_concurrency=True)` class invariants, Ayentra explores both 2-worker/3-worker barrier-synchronized thread preemption schedules (`sys.settrace`) and deterministic `asyncio` coroutine interleavings across concurrent method calls to expose TOCTOU races, mid-flight dirty reads, and deadlocks.
+4. **Pytest Integration, Baselines, JUnit XML & Regression Test Emission**: Run `pytest --ayentra` (with optional `--ayentra-baseline`) directly inside your existing test suite, fail only on new violations using `--baseline` / `--update-baseline`, export JUnit XML reports (`--junit`), gate only modified files (`--changed-only`), and materialize failing counterexamples into standalone pytest regression files (`--emit-tests`).
+5. **Non-Destructive Sandbox Patch Verification & Deterministic Receipts**: Ayentra never overwrites source files silently. It synthesizes a candidate unified diff, applies it inside an isolated temporary directory copy, verifies counterexample replay, invariant sweeps, and `pytest` regression suites, and outputs a JSON receipt (`VerificationReport`) with source SHA-256 digests, seeds, domain bounds, pass/fail counts, and measured duration in milliseconds.
 
 ## CLI Reference
 
 ### `ayentra check <target>`
 
-Checks a Python module or directory (`ayentra check <dir/>`). In Open-Core Free mode, `ayentra check <file.py>` runs offline on single files (up to 120 examples). Multi-file repository scans (`ayentra check <dir/>`), `--sarif`, and `--pr-comment` connect to the Ayentra Cloud Control Plane (`AYENTRA_API_KEY`).
+Checks a Python module or directory (`ayentra check <dir/>`), configured via CLI flags or `[tool.ayentra]` in `pyproject.toml`. In Open-Core Free mode, `ayentra check <file.py>` runs offline on single files (up to 120 examples), including `--baseline`, `--update-baseline`, `--emit-tests`, and `--changed-only`. Multi-file directory scans (`ayentra check <dir/>`), `--sarif`, `--junit`, and `--pr-comment` support team CI gating (`AYENTRA_API_KEY`).
 
 ```bash
 # Check a single module offline with a deterministic seed
 ayentra check examples/scheduler_race.py --seed 42
 
-# Check an entire directory of modules and write a JSON receipt
-ayentra check examples/ --seed 42 --json-out report.json
+# Check an entire directory with baseline, JUnit XML, and regression test emission
+ayentra check src/ --seed 42 --baseline ayentra-baseline.json --junit ayentra-junit.xml --emit-tests tests/ --json-out report.json
 ```
+
+### `ayentra scan <target>`
+
+Runs multi-language static preview adapters across Go (`.go`) and TypeScript/JavaScript (`.ts`, `.tsx`, `.js`, `.jsx`) files (`ayentra scan examples/polyglot --sarif polyglot.sarif`) to surface concurrency races, unchecked money/precision hazards, and contract annotations alongside the live Python reference engine.
+
+### `ayentra doctor` & `ayentra dogfood --self`
+
+Inspects local runtime health, discovered configs/baselines, and invariant targets (`ayentra doctor`), or verifies Ayentra's own self-hosted invariant contracts (`ayentra dogfood --self`).
 
 ### `ayentra apply-patch <target> [--yes]`
 

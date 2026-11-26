@@ -442,8 +442,9 @@ ledger.reserve(units=<span class="num">-1</span>)
         <span class="syn-key">uses</span>: <span class="syn-str">Somay-Saini/ayentra-ai@main</span>
         <span class="syn-key">with</span>:
           <span class="syn-key">target</span>: <span class="syn-str">src/</span>
-          <span class="syn-key">fix</span>: <span class="syn-bool">true</span>
-          <span class="syn-key">sarif-output</span>: <span class="syn-str">ayentra.sarif</span>
+          <span class="syn-key">sarif-out</span>: <span class="syn-str">ayentra.sarif</span>
+          <span class="syn-key">baseline</span>: <span class="syn-str">ayentra-baseline.json</span>
+          <span class="syn-key">junit-out</span>: <span class="syn-str">ayentra-junit.xml</span>
 
       - <span class="syn-key">name</span>: <span class="syn-str">Upload SARIF Report</span>
         <span class="syn-key">uses</span>: <span class="syn-str">github/codeql-action/upload-sarif@v3</span>
@@ -471,10 +472,13 @@ ledger.reserve(units=<span class="num">-1</span>)
           <pre class="quickstart-code"><code id="code-quickstart-toml"><span class="syn-comment"># pyproject.toml</span>
 [<span class="syn-sec">tool.ayentra</span>]
 <span class="syn-key">target</span> = <span class="syn-str">"src/"</span>
+<span class="syn-key">seed</span> = <span class="syn-num">42</span>
 <span class="syn-key">max_examples</span> = <span class="syn-num">120</span>
+<span class="syn-key">baseline</span> = <span class="syn-str">"ayentra-baseline.json"</span>
+<span class="syn-key">junit</span> = <span class="syn-str">"ayentra-junit.xml"</span>
+<span class="syn-key">sarif_output</span> = <span class="syn-str">"ayentra.sarif"</span>
 <span class="syn-key">check_concurrency</span> = <span class="syn-bool">true</span>
 <span class="syn-key">sandbox_timeout</span> = <span class="syn-num">30</span>
-<span class="syn-key">sarif_output</span> = <span class="syn-str">"ayentra.sarif"</span>
 <span class="syn-key">fail_on_violation</span> = <span class="syn-bool">true</span>
 <span class="syn-key">deterministic_receipt</span> = <span class="syn-bool">true</span></code></pre>
         </div>
@@ -496,19 +500,19 @@ ledger.reserve(units=<span class="num">-1</span>)
         </div>
         <div class="quickstart-terminal-body">
           <div class="term-line">
-            <span class="term-out">$ </span><span class="term-cmd">pip install ayentra &amp;&amp; ayentra check src/ --fix --ci</span>
+            <span class="term-out">$ </span><span class="term-cmd">pip install ayentra &amp;&amp; pytest --ayentra &amp;&amp; ayentra check src/ --baseline ayentra-baseline.json --emit-tests tests/ --ci</span>
           </div>
           <div class="term-line term-out">
             [ayentra] Discovered 4 invariant contracts across src/<br>
-            [ayentra] Testing property rules across edge cases...<br>
+            [ayentra] Running pytest --ayentra and baseline comparison...<br>
             [PASS] src/ledger.py: balance_non_negative (120/120 cases passed)<br>
             [PASS] src/scheduler.py: no_deadlock_on_cancel (120/120 cases passed)<br>
             [PASS] src/discount.py: price_after_discount_bounded (120/120 cases passed)<br>
             [PASS] src/rbac.py: admin_invariant_retained (120/120 cases passed)
           </div>
           <div class="term-line term-highlight">
-            Result: All 4 rules satisfied (0 bugs found).<br>
-            SARIF report: ayentra.sarif (0 diagnostics).<br>
+            Result: All 4 rules satisfied (0 new bugs found; ayentra scan . ready for Go/TS).<br>
+            SARIF &amp; JUnit reports: ayentra.sarif, ayentra-junit.xml.<br>
             Execution receipt: ayentra.receipt.json (verified).
           </div>
         </div>
@@ -636,14 +640,14 @@ ledger.reserve(units=<span class="num">-1</span>)
         <div class="terminal-bar">
           <div class="terminal-dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
           <span class="terminal-title">Terminal: Package-Wide Verification Sweep</span>
-          <button type="button" class="quickstart-copy-btn" onclick="copyToClipboard('ayentra dogfood --package redis-py --seed 42', 'Dogfood command copied')">
+          <button type="button" class="quickstart-copy-btn" onclick="copyToClipboard('ayentra dogfood --pattern redis_token_bucket --seed 42', 'Dogfood command copied')">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
             <span>Copy Command</span>
           </button>
         </div>
         <div class="quickstart-terminal-body">
           <div class="term-line">
-            <span class="term-out">$ </span><code class="term-cmd">ayentra dogfood --package redis-py --seed 42</code>
+            <span class="term-out">$ </span><code class="term-cmd">ayentra dogfood --pattern redis_token_bucket --seed 42</code>
           </div>
           <div class="term-line term-out">
             Scanning repository contracts and candidate invariants...<br>
@@ -773,7 +777,7 @@ ledger.reserve(units=<span class="num">-1</span>)
       <div class="section-badge">Pricing &amp; Plans</div>
       <h2 class="section-title">Transparent Subscriptions for Engineering Teams</h2>
       <p class="section-subtitle">
-        Self-serve monthly plans across Python (live), TypeScript &amp; Go (preview), and Rust (roadmap), backed by Lemon Squeezy Merchant of Record. Cancel anytime.
+        Self-serve monthly plans across Python (live), TypeScript &amp; Go (preview), and Rust (roadmap), backed by Dodo Payments Merchant of Record. Cancel anytime.
       </p>
     </div>
 
@@ -789,10 +793,10 @@ ledger.reserve(units=<span class="num">-1</span>)
             For individual engineers running local invariant checks and AST guard verification.
           </p>
           <ul style="list-style: none; padding: 0; margin: 0 0 20px 0; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 8px;">
-            <li>✓ Local CLI verification</li>
-            <li>✓ Property strategy synthesis</li>
+            <li>✓ Local CLI &amp; <code>pytest --ayentra</code> verification</li>
+            <li>✓ Baselines, JUnit XML &amp; regression test emission</li>
             <li>✓ 100% offline, zero network calls</li>
-            <li>✓ Community invariant decorators</li>
+            <li>✓ Go &amp; TypeScript static preview (<code>ayentra scan</code>)</li>
           </ul>
         </div>
         <div class="cli-badge-group" data-cmd="pip install ayentra" style="margin: 0; width: 100%; justify-content: space-between;" title="Click to copy install command">
@@ -815,12 +819,12 @@ ledger.reserve(units=<span class="num">-1</span>)
           </p>
           <ul style="list-style: none; padding: 0; margin: 0 0 20px 0; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 8px;">
             <li>✓ Up to 1,000 CI verification runs / month</li>
-            <li>✓ GitHub Action CI integration</li>
-            <li>✓ OASIS SARIF 2.1.0 security exports</li>
+            <li>✓ GitHub Action CI &amp; <code>--changed-only</code> PR gating</li>
+            <li>✓ OASIS SARIF 2.1.0 &amp; JUnit XML security exports</li>
             <li>✓ PR review bot comments</li>
           </ul>
         </div>
-        <a href="https://ayentra.lemonsqueezy.com/checkout/buy/a58ed229-19a0-4023-b0ac-09b5d89fc511" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width: 100%; text-align: center; justify-content: center; text-decoration: none;">Get Ayentra Team</a>
+        <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9vLO8QFVKioO3V3aCs?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width: 100%; text-align: center; justify-content: center; text-decoration: none;">Get Ayentra Team</a>
       </div>
 
       <!-- Ayentra Scale ($999/mo) -->
@@ -834,12 +838,12 @@ ledger.reserve(units=<span class="num">-1</span>)
           </p>
           <ul style="list-style: none; padding: 0; margin: 0 0 20px 0; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 8px;">
             <li>✓ Up to 5,000 CI verification runs / month</li>
-            <li>✓ Deterministic thread preemption &amp; race exploration</li>
-            <li>✓ 3-stage sandbox patch verification</li>
+            <li>✓ Thread &amp; asyncio coroutine race preemption</li>
+            <li>✓ 3-stage sandbox, <code>asyncio.Lock</code> &amp; atomic rollback fix</li>
             <li>✓ Priority engineering SLA &amp; 100% credited to annual contract</li>
           </ul>
         </div>
-        <a href="https://ayentra.lemonsqueezy.com/checkout/buy/075ff1d2-743c-4b16-85ea-995a77d8ed26" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width: 100%; text-align: center; justify-content: center; text-decoration: none;">Get Ayentra Scale</a>
+        <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9wdJ98Rlp3q5sZ34ub?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" style="width: 100%; text-align: center; justify-content: center; text-decoration: none;">Get Ayentra Scale</a>
       </div>
     </div>
 
@@ -966,7 +970,7 @@ ledger.reserve(units=<span class="num">-1</span>)
     AYENTRA_API_KEY: ${{ secrets.AYENTRA_API_KEY }}
   run: |
     pip install ayentra
-    ayentra verify --ci --receipt=receipt.json</code></pre>
+    ayentra check src/ --ci --json-out receipt.json</code></pre>
           </div>
         </div>
 
@@ -977,7 +981,7 @@ ledger.reserve(units=<span class="num">-1</span>)
           </div>
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             <a href="#pricing" class="btn-secondary" style="font-size: 13px; padding: 8px 16px;">View Plans</a>
-            <a href="https://ayentra.lemonsqueezy.com/checkout/buy/075ff1d2-743c-4b16-85ea-995a77d8ed26" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size: 13px; padding: 8px 16px; text-decoration: none;">Upgrade to Scale (5,000 Runs)</a>
+            <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9wdJ98Rlp3q5sZ34ub?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" style="font-size: 13px; padding: 8px 16px; text-decoration: none;">Upgrade to Scale (5,000 Runs)</a>
           </div>
         </div>
 
@@ -1377,7 +1381,7 @@ ayentra \
       </div>
       <div class="difference-card">
         <div class="metric-label">Automated Tests</div>
-        <div class="metric-value">139 / 139 PASS</div>
+        <div class="metric-value">175 / 175 PASS</div>
         <div class="metric-sub">100% automated test pass rate</div>
       </div>
       <div class="difference-card">

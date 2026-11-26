@@ -2,16 +2,18 @@ from __future__ import annotations
 from ayentra import __version__
 
 import argparse
+import fnmatch
 import functools
 import importlib.resources
 import http.server
 import json
 import re
 import os
+import subprocess
 import sys
 import webbrowser
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from rich.console import Console
 from rich.panel import Panel
@@ -28,7 +30,8 @@ from ayentra.cloud import (
     save_credentials,
     verify_receipt,
 )
-from ayentra.contracts import load_toml_invariants
+from ayentra.config import load_project_config
+from ayentra.contracts import _find_toml_file, load_toml_invariants, load_toml_transitions
 from ayentra.dogfood import (
     print_dogfood_receipt,
     run_dogfood_sweep,
@@ -36,34 +39,120 @@ from ayentra.dogfood import (
     synthesize_plain_english_bug,
 )
 from ayentra.engine import run_verification_engine
+from ayentra.polyglot import is_polyglot_file, scan_polyglot_file, scan_polyglot_path
 from ayentra.repair import generate_and_verify_patch, verify_candidate_source
 from ayentra.report import print_diagnostic_report
-from ayentra.sarif import build_sarif_report
+from ayentra.sarif import build_sarif_report, polyglot_to_sarif
 from ayentra.studio import discover_python_targets, execute_full_check, run_studio_server
 
 
-def _discover_check_files(root_dir: Path) -> list[Path]:
+_SKIP_CHECK_DIRS = {
+    ".venv",
+    "venv",
+    "node_modules",
+    "vendor",
+    "__pycache__",
+    ".git",
+    ".pytest_cache",
+    ".hypothesis",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    "tests",
+    "build",
+    "dist",
+}
+
+
+def _matches_exclude(path: Path, root_dir: Path, exclude_patterns: Sequence[str] | None) -> bool:
+    if not exclude_patterns:
+        return False
+    try:
+        rel = path.resolve().relative_to(root_dir.resolve()).as_posix()
+    except ValueError:
+        rel = path.as_posix()
+    return any(fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(path.name, pat) for pat in exclude_patterns)
+
+
+def _discover_check_files(root_dir: Path, exclude_patterns: Sequence[str] | None = None) -> list[Path]:
     rel_targets = discover_python_targets(root_dir)
     candidates: list[Path] = [root_dir / r for r in rel_targets]
-    seen: set[Path] = {p.resolve() for p in candidates if p.is_file()}
-    skip_dirs = {".venv", "venv", "__pycache__", ".git", ".pytest_cache", ".hypothesis", "tests", "build", "dist"}
+    seen: set[Path] = set()
+    filtered: list[Path] = []
+    for c in candidates:
+        rc = c.resolve()
+        if rc.is_file() and c.name != "__init__.py" and not _matches_exclude(rc, root_dir, exclude_patterns):
+            if rc not in seen:
+                seen.add(rc)
+                filtered.append(rc)
+
     for p in sorted(root_dir.rglob("*.py")):
-        if any(part in skip_dirs or part.endswith(".egg-info") for part in p.parts):
+        if any(part in _SKIP_CHECK_DIRS or part.endswith(".egg-info") for part in p.parts):
             continue
         if p.name.startswith("test_") or p.name.endswith("_test.py") or p.name == "__init__.py":
             continue
         rp = p.resolve()
-        if rp not in seen:
+        if rp not in seen and not _matches_exclude(rp, root_dir, exclude_patterns):
             seen.add(rp)
-            candidates.append(rp)
-    return [p.resolve() for p in candidates if p.is_file() and p.name != "__init__.py"]
+            filtered.append(rp)
+    return filtered
 
 
 def _has_explicit_invariants(filepath: Path) -> bool:
     ast_res = analyze_source(filepath)
     if ast_res.explicit_decorator_lines:
         return True
-    return bool(load_toml_invariants(filepath.parent / "ayentra.toml", str(filepath)))
+    toml_file = _find_toml_file(str(filepath), None)
+    if toml_file is None:
+        return False
+    return bool(load_toml_invariants(toml_file, str(filepath)) or load_toml_transitions(toml_file, str(filepath)))
+
+
+def _git_changed_files(root_dir: Path, git_ref: str = "HEAD") -> set[Path] | None:
+    try:
+        top_proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(root_dir),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        return None
+    if top_proc.returncode != 0:
+        return None
+    git_root = Path(top_proc.stdout.strip()).resolve()
+    changed: set[Path] = set()
+
+    diff_proc = subprocess.run(
+        ["git", "diff", "--name-only", git_ref],
+        cwd=str(git_root),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if diff_proc.returncode == 0:
+        for line in diff_proc.stdout.splitlines():
+            line = line.strip()
+            if line:
+                changed.add((git_root / line).resolve())
+
+    status_proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=str(git_root),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if status_proc.returncode == 0:
+        for line in status_proc.stdout.splitlines():
+            if len(line) > 3:
+                rel_entry = line[3:].strip()
+                if " -> " in rel_entry:
+                    rel_entry = rel_entry.split(" -> ", 1)[1].strip()
+                if rel_entry:
+                    changed.add((git_root / rel_entry).resolve())
+    return changed
 
 
 
@@ -234,8 +323,12 @@ def run_init(
         "# Zero AI Slop. Zero Em-Dashes. 100% Deterministic Receipts.\n\n"
         "[project]\n"
         f'name = "{project_name}"\n'
-        'version = "1.0.0"\n'
         f"target_dirs = {target_dirs_json}\n\n"
+        "[gate]\n"
+        "seed = 42\n"
+        "max_examples = 120\n"
+        'baseline = "ayentra-baseline.json"\n'
+        'exclude = [".venv/**", "dist/**", "build/**"]\n\n'
         "# Starter Invariant Specification\n"
         "[[invariants]]\n"
         f'file = "{sample_file}"\n'
@@ -695,6 +788,20 @@ def generate_pr_mock_markdown(
     return "\n".join(lines)
 
 
+class _TrackedStoreAction(argparse.Action):
+    """Store CLI argument and mark `_set_<dest>` so project config defaults do not override explicit flags."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"_set_{self.dest}", True)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ayentra",
@@ -711,8 +818,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     check_p = sub.add_parser("check", help="Check explicit invariants, shrink counterexamples, and verify candidate fixes")
     check_p.add_argument("target", help="Path to target Python file or directory")
-    check_p.add_argument("--seed", type=int, default=42, help="Deterministic seed for reproducible shrinking (default: 42)")
-    check_p.add_argument("--max-examples", type=int, default=120, help="Max property examples per target (default: 120)")
+    check_p.add_argument("--seed", type=int, default=42, action=_TrackedStoreAction, help="Deterministic seed for reproducible shrinking (default: 42)")
+    check_p.add_argument("--max-examples", type=int, default=120, action=_TrackedStoreAction, help="Max property examples per target (default: 120)")
     check_p.add_argument("--repair-hook", default=None, help="Optional pluggable repair hook (module:function)")
     check_p.add_argument("--json-out", default=None, help="Write deterministic VerificationReport JSON receipt to path")
     check_p.add_argument("--summary", action="store_true", help="Print clean high-impact 3-line summaries (bug, business risk, 1-click fix)")
@@ -736,9 +843,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="Simulate PR bot lifecycle offline using mock PR event metadata file path or inline JSON",
     )
     check_p.add_argument("--api-key", default=None, help="Ayentra API key (or set via AYENTRA_API_KEY / AYENTRA_LICENSE_KEY)")
+    check_p.add_argument(
+        "--baseline",
+        default=None,
+        help="Baseline JSON of known violations; the gate fails only on violations not in it",
+    )
+    check_p.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="Record current violations into --baseline and exit 0 (use once when adopting on existing code)",
+    )
+    check_p.add_argument("--junit", default=None, help="Write JUnit XML report (GitLab, Jenkins, Azure DevOps, CircleCI) to path")
+    check_p.add_argument(
+        "--emit-tests",
+        default=None,
+        metavar="DIR",
+        help="Write each minimal counterexample as a pytest regression test into DIR",
+    )
+    check_p.add_argument(
+        "--changed-only",
+        action="store_true",
+        help="Verify only files modified in git relative to --git-ref",
+    )
+    check_p.add_argument("--git-ref", default="HEAD", help="Git ref used with --changed-only (default: HEAD)")
 
     sug_p = sub.add_parser("suggest-invariants", help="Analyze AST to suggest candidate invariants for developer review")
-    sug_p.add_argument("target", help="Path to target Python file")
+    sug_p.add_argument("target", help="Path to target file (.py, .go, .ts, .js) or directory")
+    sug_p.add_argument("--json-out", default=None, help="Write AST suggestions and static findings as JSON")
+    sug_p.add_argument("--emit-toml", default=None, help="Write candidate [[invariants]] starter entries to TOML path")
+
+    scan_p = sub.add_parser("scan", help="Unified polyglot invariant and static risk scan (Python, Go, TypeScript/JS)")
+    scan_p.add_argument("target", nargs="?", default=".", help="Path to target file or directory (default: .)")
+    scan_p.add_argument("--json-out", default=None, help="Write unified scan JSON report to path")
+    scan_p.add_argument("--sarif", default=None, help="Write OASIS SARIF 2.1.0 report for polyglot findings")
+    scan_p.add_argument("--changed-only", action="store_true", help="Scan only files modified in git relative to --git-ref")
+    scan_p.add_argument("--git-ref", default="HEAD", help="Git ref used with --changed-only (default: HEAD)")
+
+    doc_p = sub.add_parser("doctor", help="Check Python environment, dependencies, config, baseline, and discoverable targets")
+    doc_p.add_argument("--path", default=".", help="Project root directory (default: .)")
+    doc_p.add_argument("--json-out", default=None, help="Write doctor diagnostics JSON to path")
 
     ver_p = sub.add_parser("verify-patch", help="Verify a candidate patched file or synthesized fix in an isolated sandbox")
     ver_p.add_argument("target", help="Path to original target Python file")
@@ -767,6 +910,7 @@ def build_parser() -> argparse.ArgumentParser:
     dog_p.add_argument("--repair-hook", default=None, help="Optional pluggable repair hook (module:function)")
     dog_p.add_argument("--json-out", default=None, help="Write deterministic DogfoodReceipt JSON receipt to path")
     dog_p.add_argument("--summary-only", action="store_true", help="Print high-impact 3-line summaries without full diff preview")
+    dog_p.add_argument("--self", action="store_true", help="Verify Ayentra's own instrumented modules")
 
     site_p = sub.add_parser("site", help="Serve interactive landing page and demo from site directory")
     site_p.add_argument("--port", type=int, default=8080, help="Port to serve site on (default: 8080)")
@@ -821,6 +965,66 @@ def build_parser() -> argparse.ArgumentParser:
     version_p = sub.add_parser("version", help="Show ayentra information and exit")
 
     return parser
+
+
+def _finalize_check_exit(
+    args: argparse.Namespace,
+    console: Console,
+    all_check_results: list[tuple[Path, Any, list[Any]]],
+    any_violations: bool,
+) -> int:
+    """Shared tail of `ayentra check`: JUnit, regression test emission, baseline gating, exit code."""
+    root = Path.cwd()
+
+    junit_path = getattr(args, "junit", None)
+    if junit_path:
+        from ayentra.junit import build_junit_xml
+
+        out = Path(junit_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(build_junit_xml(all_check_results, root), encoding="utf-8")
+        console.print(f"[dim]Wrote JUnit XML report to {out.as_posix()}[/dim]")
+
+    emit_dir = getattr(args, "emit_tests", None)
+    if emit_dir:
+        from ayentra.regress import emit_regression_tests
+
+        written = emit_regression_tests(all_check_results, Path(emit_dir))
+        for w in written:
+            console.print(f"[dim]Wrote counterexample regression test {w.as_posix()}[/dim]")
+        if not written:
+            console.print("[dim]No violations found; no regression tests emitted.[/dim]")
+
+    baseline_arg = getattr(args, "baseline", None)
+    if not baseline_arg:
+        return 1 if any_violations else 0
+
+    from ayentra.baseline import diff_against_baseline, load_baseline, write_baseline
+
+    baseline_path = Path(baseline_arg)
+    if getattr(args, "update_baseline", False):
+        count = write_baseline(baseline_path, all_check_results, root)
+        console.print(f"[bold]Baseline updated:[/bold] recorded {count} known violation(s) in {baseline_path.as_posix()}")
+        return 0
+
+    try:
+        known = load_baseline(baseline_path)
+    except ValueError as err:
+        console.print(f"[bold red]Error:[/bold red] {err}")
+        return 2
+
+    diff = diff_against_baseline(all_check_results, known, root)
+    console.print(
+        f"[bold]Baseline:[/bold] {len(diff.new)} new, {len(diff.known)} known, {len(diff.fixed)} fixed "
+        f"({baseline_path.as_posix()})"
+    )
+    for fp_path, v in diff.new:
+        console.print(f"  [bold red]NEW[/bold red] {_format_relative_path(fp_path)} {v.failing_target}: {' '.join(v.invariant.expression.split())}")
+    for entry in diff.fixed:
+        console.print(f"  [bold green]FIXED[/bold green] {entry.get('file')} {entry.get('target')}: {entry.get('invariant')}")
+    if diff.fixed:
+        console.print("[dim]Run again with --update-baseline to drop fixed entries from the baseline.[/dim]")
+    return 1 if diff.has_new else 0
 
 
 def _print_check_summary(
@@ -1185,6 +1389,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
 
         target_path = Path(args.target).resolve()
+        proj_cfg = load_project_config(target_path)
+        if not getattr(args, "_set_seed", False):
+            args.seed = proj_cfg.seed
+        if not getattr(args, "_set_max_examples", False):
+            args.max_examples = proj_cfg.max_examples
+        if getattr(args, "junit", None) is None and proj_cfg.junit:
+            args.junit = proj_cfg.junit
+        if getattr(args, "sarif", None) is None and proj_cfg.sarif_output:
+            args.sarif = proj_cfg.sarif_output
+        if getattr(args, "baseline", None) is None and proj_cfg.baseline:
+            cfg_base = Path(proj_cfg.config_path).parent if proj_cfg.config_path else Path.cwd()
+            cand_base = (cfg_base / proj_cfg.baseline) if not Path(proj_cfg.baseline).is_absolute() else Path(proj_cfg.baseline)
+            if cand_base.is_file():
+                args.baseline = str(cand_base)
+
         api_key = resolve_credentials(getattr(args, "api_key", None))
 
         if target_path.is_dir():
@@ -1205,6 +1424,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 3
 
+        if getattr(args, "junit", None):
+            if is_gating_enforced() and not api_key:
+                console.print(
+                    "[bold red]License Required (Ayentra Team):[/bold red] JUnit XML CI reports "
+                    f"require an active Ayentra Team ($249/mo) or Scale license key.\nUpgrade at {UPGRADE_URL}"
+                )
+                return 3
+
+        if getattr(args, "update_baseline", False) and not getattr(args, "baseline", None):
+            console.print("[bold red]Error:[/bold red] --update-baseline requires --baseline <path>")
+            return 2
+
         if getattr(args, "pr_comment", None) or getattr(args, "format", "default") == "pr-comment":
             if is_gating_enforced() and not api_key:
                 console.print(
@@ -1220,7 +1451,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.max_examples = 120
 
         if target_path.is_dir():
-            files = [f for f in _discover_check_files(target_path) if _has_explicit_invariants(f)]
+            files = [f for f in _discover_check_files(target_path, exclude_patterns=proj_cfg.exclude) if _has_explicit_invariants(f)]
+            if getattr(args, "changed_only", False):
+                changed_set = _git_changed_files(target_path, getattr(args, "git_ref", "HEAD"))
+                if changed_set is None:
+                    console.print("[yellow]Warning: --changed-only skipped (target is not inside a git repository).[/yellow]")
+                else:
+                    files = [f for f in files if f.resolve() in changed_set]
+                    if not files:
+                        console.print("[green]No changed Python files with explicit invariants to verify.[/green]")
+                        return 0
             any_violations = False
             failed_files_count = 0
             reports = []
@@ -1336,11 +1576,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
                 print(json.dumps(dir_payload, indent=2))
 
-            return 1 if any_violations else 0
+            return _finalize_check_exit(args, console, all_check_results, any_violations)
 
         if not target_path.is_file():
             console.print(f"[bold red]Error:[/bold red] Target file not found: {args.target}")
             return 2
+
+        if getattr(args, "changed_only", False):
+            changed_set = _git_changed_files(target_path.parent, getattr(args, "git_ref", "HEAD"))
+            if changed_set is not None and target_path.resolve() not in changed_set:
+                console.print(f"[green]Skipped unchanged target under --changed-only: {target_path.name}[/green]")
+                return 0
 
         try:
             report, engine_res, patch_results = execute_full_check(
@@ -1430,15 +1676,78 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif getattr(args, "format", "default") == "json":
             print(report.to_json())
 
-        return 1 if engine_res.violations else 0
+        return _finalize_check_exit(args, console, all_check_results, bool(engine_res.violations))
 
     if args.command == "suggest-invariants":
         target_path = Path(args.target).resolve()
-        if not target_path.is_file():
-            console.print(f"[bold red]Error:[/bold red] Target file not found: {args.target}")
+        if not target_path.exists():
+            console.print(f"[bold red]Error:[/bold red] Target not found: {args.target}")
             return 2
 
-        ast_res = analyze_source(target_path)
+        collected: list[dict[str, Any]] = []
+        if target_path.is_file():
+            if is_polyglot_file(target_path):
+                p_res = scan_polyglot_file(target_path)
+                for c in p_res.contracts:
+                    collected.append({
+                        "label": p_res.adapter,
+                        "severity": "info",
+                        "category": "contract",
+                        "target": target_path.name,
+                        "line": c.lineno,
+                        "expression": c.expression,
+                        "rationale": f"Declared {p_res.language} comment invariant",
+                    })
+                for fnd in p_res.findings:
+                    collected.append({
+                        "label": f"{p_res.adapter} ({fnd.severity.upper()})",
+                        "severity": fnd.severity,
+                        "category": fnd.category,
+                        "target": fnd.target,
+                        "line": fnd.lineno,
+                        "expression": fnd.suggested_fix,
+                        "rationale": f"{fnd.rule_id}: {fnd.message}",
+                    })
+            else:
+                ast_res = analyze_source(target_path)
+                for s in ast_res.suggestions:
+                    collected.append({
+                        "label": s.label,
+                        "severity": s.severity,
+                        "category": s.category,
+                        "target": s.target_name,
+                        "line": s.lineno,
+                        "expression": s.suggested_expression,
+                        "rationale": s.rationale,
+                    })
+        else:
+            for py_file in _discover_check_files(target_path):
+                try:
+                    ast_res = analyze_source(py_file)
+                except SyntaxError:
+                    continue
+                for s in ast_res.suggestions:
+                    collected.append({
+                        "label": s.label,
+                        "severity": s.severity,
+                        "category": s.category,
+                        "target": f"{py_file.name}:{s.target_name}",
+                        "line": s.lineno,
+                        "expression": s.suggested_expression,
+                        "rationale": s.rationale,
+                    })
+            for p_res in scan_polyglot_path(target_path):
+                for fnd in p_res.findings:
+                    collected.append({
+                        "label": f"{p_res.adapter} ({fnd.severity.upper()})",
+                        "severity": fnd.severity,
+                        "category": fnd.category,
+                        "target": f"{Path(p_res.filepath).name}:{fnd.target}",
+                        "line": fnd.lineno,
+                        "expression": fnd.suggested_fix,
+                        "rationale": f"{fnd.rule_id}: {fnd.message}",
+                    })
+
         table = Table(show_header=True, header_style="bold")
         table.add_column("Classification")
         table.add_column("Target")
@@ -1446,13 +1755,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         table.add_column("Suggested Expression")
         table.add_column("AST Rationale")
 
-        for s in ast_res.suggestions:
+        for item in collected:
             table.add_row(
-                f"[yellow]{s.label}[/yellow]",
-                s.target_name,
-                str(s.lineno),
-                f"[bold]{s.suggested_expression}[/bold]",
-                s.rationale,
+                f"[yellow]{item['label']}[/yellow]",
+                item["target"],
+                str(item["line"]),
+                f"[bold]{item['expression']}[/bold]",
+                item["rationale"],
             )
 
         console.print(
@@ -1462,6 +1771,189 @@ def main(argv: Sequence[str] | None = None) -> int:
                 border_style="yellow",
             )
         )
+        if getattr(args, "json_out", None):
+            out_p = Path(args.json_out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps({"target": target_path.as_posix(), "suggestions": collected}, indent=2) + "\n", encoding="utf-8")
+            console.print(f"[dim]Wrote suggestions JSON to {out_p.as_posix()}[/dim]")
+        if getattr(args, "emit_toml", None):
+            toml_lines = ["# Candidate invariants generated by ayentra suggest-invariants\n"]
+            for item in collected:
+                expr_escaped = str(item["expression"]).replace('"', '\\"')
+                rat_escaped = str(item["rationale"]).replace('"', '\\"')
+                tgt = str(item["target"]).split(":")[-1]
+                toml_lines.append(
+                    "[[invariants]]\n"
+                    f'target = "{tgt}"\n'
+                    'kind = "function"\n'
+                    f'expression = "{expr_escaped}"\n'
+                    f'description = "{rat_escaped}"\n\n'
+                )
+            emit_p = Path(args.emit_toml)
+            emit_p.parent.mkdir(parents=True, exist_ok=True)
+            emit_p.write_text("".join(toml_lines), encoding="utf-8")
+            console.print(f"[dim]Wrote candidate invariants TOML to {emit_p.as_posix()}[/dim]")
+        return 0
+
+    if args.command == "scan":
+        target_path = Path(args.target).resolve()
+        if not target_path.exists():
+            console.print(f"[bold red]Error:[/bold red] Target not found: {args.target}")
+            return 2
+
+        proj_cfg = load_project_config(target_path)
+        changed_set: set[Path] | None = None
+        if getattr(args, "changed_only", False):
+            base_dir = target_path if target_path.is_dir() else target_path.parent
+            changed_set = _git_changed_files(base_dir, getattr(args, "git_ref", "HEAD"))
+
+        py_files: list[Path] = []
+        if target_path.is_file() and target_path.suffix == ".py":
+            py_files = [target_path]
+        elif target_path.is_dir():
+            py_files = _discover_check_files(target_path, exclude_patterns=proj_cfg.exclude)
+        if changed_set is not None:
+            py_files = [p for p in py_files if p.resolve() in changed_set]
+
+        poly_results = scan_polyglot_path(target_path)
+        if changed_set is not None:
+            poly_results = [r for r in poly_results if Path(r.filepath).resolve() in changed_set]
+
+        scan_rows: list[dict[str, Any]] = []
+        table = Table(title="Ayentra Polyglot Scan", show_header=True, header_style="bold")
+        table.add_column("File")
+        table.add_column("Adapter")
+        table.add_column("Contracts", justify="right")
+        table.add_column("Findings", justify="right")
+
+        for py_f in py_files:
+            try:
+                ast_res = analyze_source(py_f)
+            except SyntaxError:
+                continue
+            contracts_cnt = len(ast_res.explicit_decorator_lines)
+            findings_cnt = len(ast_res.suggestions)
+            try:
+                rel = py_f.relative_to(target_path if target_path.is_dir() else target_path.parent).as_posix()
+            except ValueError:
+                rel = py_f.name
+            table.add_row(rel, "Python Native Engine", str(contracts_cnt), str(findings_cnt))
+            scan_rows.append({
+                "file": rel,
+                "language": "python",
+                "adapter": "Python Native Engine",
+                "contracts": contracts_cnt,
+                "findings": [
+                    {
+                        "target": s.target_name,
+                        "line": s.lineno,
+                        "severity": s.severity,
+                        "category": s.category,
+                        "suggestion": s.suggested_expression,
+                        "rationale": s.rationale,
+                    }
+                    for s in ast_res.suggestions
+                ],
+            })
+
+        for pr in poly_results:
+            pr_path = Path(pr.filepath)
+            try:
+                rel = pr_path.relative_to(target_path if target_path.is_dir() else target_path.parent).as_posix()
+            except ValueError:
+                rel = pr_path.name
+            table.add_row(rel, pr.adapter, str(len(pr.contracts)), str(len(pr.findings)))
+            scan_rows.append({
+                "file": rel,
+                "language": pr.language,
+                "adapter": pr.adapter,
+                "contracts": len(pr.contracts),
+                "findings": [
+                    {
+                        "rule_id": f.rule_id,
+                        "target": f.target,
+                        "line": f.lineno,
+                        "severity": f.severity,
+                        "category": f.category,
+                        "message": f.message,
+                        "suggested_fix": f.suggested_fix,
+                    }
+                    for f in pr.findings
+                ],
+            })
+
+        console.print(table)
+        if getattr(args, "json_out", None):
+            out_p = Path(args.json_out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps({"target": target_path.as_posix(), "files": scan_rows}, indent=2) + "\n", encoding="utf-8")
+            console.print(f"[dim]Wrote polyglot scan JSON to {out_p.as_posix()}[/dim]")
+        if getattr(args, "sarif", None):
+            sarif_doc = polyglot_to_sarif(poly_results, root_dir=target_path if target_path.is_dir() else target_path.parent)
+            sarif_p = Path(args.sarif)
+            sarif_p.parent.mkdir(parents=True, exist_ok=True)
+            sarif_p.write_text(json.dumps(sarif_doc, indent=2) + "\n", encoding="utf-8")
+            console.print(f"[dim]Wrote polyglot SARIF 2.1.0 report to {sarif_p.as_posix()}[/dim]")
+        return 0
+
+    if args.command == "doctor":
+        import importlib.metadata
+
+        root_dir = Path(args.path).resolve()
+        proj_cfg = load_project_config(root_dir)
+        deps_status: dict[str, str] = {}
+        for pkg in ("hypothesis", "pytest", "rich"):
+            try:
+                deps_status[pkg] = importlib.metadata.version(pkg)
+            except Exception:
+                deps_status[pkg] = "missing"
+
+        baseline_status = "none"
+        if proj_cfg.baseline:
+            cfg_base = Path(proj_cfg.config_path).parent if proj_cfg.config_path else root_dir
+            b_path = (cfg_base / proj_cfg.baseline) if not Path(proj_cfg.baseline).is_absolute() else Path(proj_cfg.baseline)
+            if b_path.is_file():
+                try:
+                    from ayentra.baseline import load_baseline
+
+                    entries = load_baseline(b_path)
+                    baseline_status = f"valid ({len(entries)} entries)"
+                except ValueError as err:
+                    baseline_status = f"invalid ({err})"
+            else:
+                baseline_status = f"configured ({proj_cfg.baseline}, not yet created)"
+
+        py_targets = _discover_check_files(root_dir, exclude_patterns=proj_cfg.exclude) if root_dir.is_dir() else []
+        inv_targets = [p for p in py_targets if _has_explicit_invariants(p)]
+        poly_targets = scan_polyglot_path(root_dir) if root_dir.is_dir() else []
+        cred_present = bool(resolve_credentials())
+
+        diag = {
+            "python": sys.version.split()[0],
+            "dependencies": deps_status,
+            "config_file": proj_cfg.config_path or "none",
+            "baseline": baseline_status,
+            "python_files": len(py_targets),
+            "instrumented_python_files": len(inv_targets),
+            "polyglot_files": len(poly_targets),
+            "cloud_credentials": "configured" if cred_present else "open-core-free",
+        }
+        doc_table = Table(title="Ayentra Environment Doctor", show_header=True, header_style="bold")
+        doc_table.add_column("Check")
+        doc_table.add_column("Status")
+        doc_table.add_row("Python Runtime", diag["python"])
+        for pkg, ver in deps_status.items():
+            doc_table.add_row(f"Dependency: {pkg}", ver)
+        doc_table.add_row("Project Config", str(diag["config_file"]))
+        doc_table.add_row("Baseline", str(baseline_status))
+        doc_table.add_row("Python Targets", f"{len(py_targets)} total ({len(inv_targets)} with explicit invariants)")
+        doc_table.add_row("Polyglot Targets (Go/TS)", str(len(poly_targets)))
+        doc_table.add_row("License Mode", str(diag["cloud_credentials"]))
+        console.print(doc_table)
+        if getattr(args, "json_out", None):
+            out_p = Path(args.json_out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(diag, indent=2) + "\n", encoding="utf-8")
         return 0
 
     if args.command == "verify-patch":
@@ -1575,6 +2067,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             seed=args.seed,
             max_examples=args.max_examples,
             repair_hook=args.repair_hook,
+            self_check=getattr(args, "self", False),
         )
         print_dogfood_receipt(receipt, console=console, summary_only=args.summary_only)
         if args.json_out:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ayentra"
-version = "1.0.1"
+version = "1.0.2"
 description = "Invariant-aware verification gate with property-based shrinking, deterministic concurrency checks, and sandbox patch verification."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -50,6 +50,9 @@ Changelog = "https://github.com/Somay-Saini/ayentra-ai/blob/main/CHANGELOG.md"
 
 [project.scripts]
 ayentra = "ayentra.cli:main"
+
+[project.entry-points.pytest11]
+ayentra = "ayentra.pytest_plugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
