@@ -589,20 +589,79 @@ $ pip install --require-hashes -r requirements-security.txt
     <section class="section-block" id="pricing" aria-labelledby="pricing-heading">
       <div class="section-header-centered">
         <div class="section-badge">Value-Aligned Pricing</div>
-        <h2 id="pricing-heading" class="section-title">All Languages Included. Never Priced Per Stack.</h2>
+        <h2 id="pricing-heading" class="section-title">All Languages Included. Zero Per-Seat Tax.</h2>
         <p class="section-desc">
-          Run single-file offline verification free forever. Upgrade only when your team scales CI runs, automated SARIF gating, and deep concurrency exploration across shared repos.
+          Start free offline forever, or unlock team CI gates from $29/mo flat across your whole squad. Save 20% with annual plans and start a 14-day Team trial with zero credit card.
         </p>
       </div>
 
-      <div class="cards-grid-three" style="margin-bottom: 24px;">
+      <div class="data-table-card" style="margin-top: 0; margin-bottom: 28px;">
+        <div class="data-table-header">
+          <strong style="font-size: 14px;">Why Engineering Teams Pick Ayentra Over AI Reviewers &amp; SAST</strong>
+          <span class="status-pill pill-pass">Flat Repo Pricing</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" aria-label="Ayentra comparison against AI reviewers and traditional SAST">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="center-col">Ayentra</th>
+                <th class="center-col">AI Reviewers (CodeRabbit, Qodo)</th>
+                <th class="center-col">Traditional SAST (Sonar, Snyk)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Pricing Model</strong></td>
+                <td class="center-col"><strong>Flat repo &amp; run quota (0 seat tax)</strong></td>
+                <td class="center-col">$24 to $72 / dev / month</td>
+                <td class="center-col">$25 to $34 / dev / month</td>
+              </tr>
+              <tr>
+                <td><strong>Reproducible Counterexample</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; Executable trace</span></td>
+                <td class="center-col"><span class="status-pill pill-warn">No (Speculative text)</span></td>
+                <td class="center-col"><span class="status-pill pill-warn">No (Static pattern alert)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Async &amp; Concurrency Races</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; Threads, asyncio, Promise.all</span></td>
+                <td class="center-col">No (Execution blind)</td>
+                <td class="center-col">No (Single-path static)</td>
+              </tr>
+              <tr>
+                <td><strong>Sandbox-Checked Fix Diff</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; 3-Gate verified</span></td>
+                <td class="center-col">Unverified AI text</td>
+                <td class="center-col">Manual fix</td>
+              </tr>
+              <tr>
+                <td><strong>Zero Code Egress (Local / Your CI)</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; 100% offline execution</span></td>
+                <td class="center-col">No (Sends diffs to cloud LLMs)</td>
+                <td class="center-col">Partial / cloud upload</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="billing-toggle-wrap">
+        <div class="billing-toggle" role="radiogroup" aria-label="Billing interval">
+          <button type="button" class="billing-btn active" data-billing="monthly" role="radio" aria-checked="true" id="billing-monthly-btn">Monthly</button>
+          <button type="button" class="billing-btn" data-billing="annual" role="radio" aria-checked="false" id="billing-annual-btn">Annual <span class="badge-discount">Save 20%</span></button>
+        </div>
+      </div>
+
+      <div class="cards-grid-four" style="margin-bottom: 24px;">
         <article class="card-panel">
           <div class="metric-label">Open Core</div>
           <h3 class="card-title">Developer</h3>
-          <div class="metric-value" style="margin-bottom: 8px;">Free</div>
-          <p class="card-copy">Unlimited local single-file verification across Python, TypeScript/JS, and multi-language <code>ayentra scan</code>.</p>
+          <div class="metric-value" style="margin-bottom: 4px;">$0</div>
+          <div class="tier-subprice">Free offline CLI forever</div>
+          <p class="card-copy">Unlimited local single-file checks and 8-language <code>ayentra scan</code> with zero cloud egress.</p>
           <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
-            <li><span class="check-icon">&#10003;</span> 100% offline CLI &amp; local sandbox checks</li>
+            <li><span class="check-icon">&#10003;</span> Unlimited local single-file runs</li>
             <li><span class="check-icon">&#10003;</span> All 8 language structural adapters</li>
             <li><span class="check-icon">&#10003;</span> Baseline &amp; regression test emission</li>
           </ul>
@@ -610,38 +669,57 @@ $ pip install --require-hashes -r requirements-security.txt
         </article>
 
         <article class="card-panel">
-          <div class="metric-label" style="color: var(--accent-terracotta);">Team CI Gate</div>
-          <h3 class="card-title">Ayentra Team</h3>
-          <div class="metric-value" style="margin-bottom: 8px;">$249 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
-          <p class="card-copy">Multi-file directory gates, PR review summaries, and SARIF security uploads for growing backend teams.</p>
+          <div class="metric-label" style="color: var(--accent-terracotta);">Solo &amp; Small Repos</div>
+          <h3 class="card-title">Ayentra Starter</h3>
+          <div class="metric-value" style="margin-bottom: 4px;" id="price-starter-val">$29 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
+          <div class="tier-subprice" id="price-starter-sub">Flat repo pricing (or $279/yr)</div>
+          <p class="card-copy">Multi-file repo checks and SARIF exports for indie builders and seed startups.</p>
           <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
             <li><span class="check-icon">&#10003;</span> 1,000 CI verification runs / month</li>
-            <li><span class="check-icon">&#10003;</span> GitHub Action PR gating &amp; JUnit XML</li>
-            <li><span class="check-icon">&#10003;</span> OASIS SARIF 2.1.0 security exports</li>
+            <li><span class="check-icon">&#10003;</span> Up to 12 repositories connected</li>
+            <li><span class="check-icon">&#10003;</span> Multi-file CI &amp; SARIF 2.1.0 export</li>
           </ul>
-          <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9vLO8QFVKioO3V3aCs?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary">Get Ayentra Team</a>
+          <a href="https://checkout.dodopayments.com/buy/pdt_0NsvPTZAwuxWOw76whvow?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" id="cta-starter-checkout">Get Ayentra Starter</a>
         </article>
 
         <article class="card-panel featured">
-          <div class="metric-label" style="color: var(--accent-terracotta);">Concurrency &amp; Scale</div>
-          <h3 class="card-title">Ayentra Scale</h3>
-          <div class="metric-value" style="margin-bottom: 8px;">$999 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
-          <p class="card-copy">Deep thread, asyncio, and Promise.all race exploration plus automated 3-stage sandbox candidate repair.</p>
+          <div class="metric-label" style="color: var(--accent-terracotta);">Recommended For Teams</div>
+          <h3 class="card-title">Ayentra Team</h3>
+          <div class="metric-value" style="margin-bottom: 4px;" id="price-team-val">$149 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
+          <div class="tier-subprice" id="price-team-sub">Unlimited devs (or $1,429/yr)</div>
+          <p class="card-copy">Full concurrency scheduler, GitHub PR bot diffs, and shared CI gates without seat taxes.</p>
           <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
-            <li><span class="check-icon">&#10003;</span> 5,000 CI verification runs / month</li>
-            <li><span class="check-icon">&#10003;</span> Multi-worker TOCTOU race scheduler</li>
-            <li><span class="check-icon">&#10003;</span> Automated candidate diff sandbox repair</li>
+            <li><span class="check-icon">&#10003;</span> 6,000 CI verification runs / month</li>
+            <li><span class="check-icon">&#10003;</span> Up to 40 repositories, unlimited devs</li>
+            <li><span class="check-icon">&#10003;</span> PR bot comments &amp; concurrency races</li>
           </ul>
-          <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9wdJ98Rlp3q5sZ34ub?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary">Get Ayentra Scale</a>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button type="button" class="btn-primary" data-modal="trial">Start 14-Day Free Trial</button>
+            <a href="https://checkout.dodopayments.com/buy/pdt_0NsvPbm5xu3A9YZEVxA3t?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm" id="cta-team-checkout">Subscribe Now</a>
+          </div>
+        </article>
+
+        <article class="card-panel">
+          <div class="metric-label" style="color: var(--accent-terracotta);">High Throughput</div>
+          <h3 class="card-title">Ayentra Scale</h3>
+          <div class="metric-value" style="margin-bottom: 4px;" id="price-scale-val">$499 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
+          <div class="tier-subprice" id="price-scale-sub">Unlimited repos (or $4,790/yr)</div>
+          <p class="card-copy">Deep async/thread race exploration plus automated 3-gate sandbox repair and signed receipts.</p>
+          <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
+            <li><span class="check-icon">&#10003;</span> 24,000 CI verification runs / month</li>
+            <li><span class="check-icon">&#10003;</span> Unlimited repositories</li>
+            <li><span class="check-icon">&#10003;</span> 3-gate repair &amp; Ed25519 receipts</li>
+          </ul>
+          <a href="https://checkout.dodopayments.com/buy/pdt_0NsvPgFnu7J4IBUBBxh8B?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" id="cta-scale-checkout">Get Ayentra Scale</a>
         </article>
       </div>
 
       <div class="card-panel" style="margin-bottom: 48px;">
         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
           <div>
-            <h3 class="card-title" style="margin-bottom: 4px;">Founding Engineering Partners &amp; Dedicated Enterprise ($2,500 to $5,000/mo)</h3>
+            <h3 class="card-title" style="margin-bottom: 4px;">Founding Engineering Partners &amp; Dedicated Enterprise ($1,500 to $3,500/mo)</h3>
             <p class="card-copy" style="margin-bottom: 0;">
-              Working on payment ledgers, escrow engines, or high-throughput queues? Join our 5-10 team Founding Engineering Partner cohort for guided onboarding, custom workflow integration, and dedicated SLAs. Contact <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.
+              Working on payment ledgers, escrow engines, or high-throughput queues? Join our Founding Engineering Partner cohort for dedicated VPC runners, custom invariants, and SLAs. Contact <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.
             </p>
           </div>
           <button type="button" class="btn-primary" data-modal="pilot">Compare Tiers</button>
@@ -653,7 +731,7 @@ $ pip install --require-hashes -r requirements-security.txt
         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
           <div>
             <h3 class="card-title" style="margin-bottom: 2px;">Customer License &amp; Credit Portal</h3>
-            <p style="font-size: 13.5px; color: var(--text-secondary);">Check active CI run credits or inspect sample demo keys below.</p>
+            <p style="font-size: 13.5px; color: var(--text-secondary);">Check active CI run credits, 14-day trial quota, or inspect sample demo keys below.</p>
           </div>
           <span class="status-pill pill-warn" id="portal-record-mode-pill">SAMPLE DEMO PREVIEW (Simulated Record)</span>
         </div>
@@ -666,9 +744,11 @@ $ pip install --require-hashes -r requirements-security.txt
 
         <div style="display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 12.5px; color: var(--text-muted); flex-wrap: wrap;">
           <span>Sample Preview Keys:</span>
-          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-TEAM-DEMO">Sample Team Preview</button>
+          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-STARTER-DEMO">Starter Preview</button>
           <span aria-hidden="true">|</span>
-          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-SCALE-DEMO">Sample Scale Preview</button>
+          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-TEAM-DEMO">Team Preview</button>
+          <span aria-hidden="true">|</span>
+          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-SCALE-DEMO">Scale Preview</button>
         </div>
 
         <div id="portal-status-alert" role="alert" style="display: none; padding: 10px 14px; border-radius: var(--radius-md); margin-top: 14px; font-size: 13.5px;"></div>
@@ -678,12 +758,12 @@ $ pip install --require-hashes -r requirements-security.txt
             <div class="card-panel" style="padding: 14px 16px;">
               <div class="metric-label">Plan Tier</div>
               <div id="portal-plan-name" style="font-size: 18px; font-weight: 700;">Ayentra Team (Demo)</div>
-              <div id="portal-plan-price" style="font-size: 13px; color: var(--text-muted);">$249 / month</div>
+              <div id="portal-plan-price" style="font-size: 13px; color: var(--text-muted);">$149 / month</div>
             </div>
             <div class="card-panel" style="padding: 14px 16px;">
               <div class="metric-label" style="color: var(--accent-green);">Remaining Runs</div>
-              <div id="portal-credits-metric" style="font-size: 18px; font-weight: 700; color: var(--accent-green);">842 / 1,000 Runs</div>
-              <div id="portal-credits-used" style="font-size: 13px; color: var(--text-muted);">158 sample runs used</div>
+              <div id="portal-credits-metric" style="font-size: 18px; font-weight: 700; color: var(--accent-green);">5,420 / 6,000 Runs</div>
+              <div id="portal-credits-used" style="font-size: 13px; color: var(--text-muted);">580 sample runs used</div>
             </div>
             <div class="card-panel" style="padding: 14px 16px;">
               <div class="metric-label">Verification Mode</div>
@@ -694,10 +774,10 @@ $ pip install --require-hashes -r requirements-security.txt
 
           <div style="margin-bottom: 8px; display: flex; justify-content: space-between; font-size: 13px; font-weight: 600;">
             <span>Monthly CI Budget</span>
-            <span id="portal-percent-text" style="color: var(--accent-terracotta); font-family: var(--font-mono);">84% Available</span>
+            <span id="portal-percent-text" style="color: var(--accent-terracotta); font-family: var(--font-mono);">90% Available</span>
           </div>
           <div class="progress-track">
-            <div class="progress-fill" id="portal-progress-bar" style="width: 84%;"></div>
+            <div class="progress-fill" id="portal-progress-bar" style="width: 90%;"></div>
           </div>
         </div>
       </div>

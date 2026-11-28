@@ -480,9 +480,54 @@ const MODAL_CONTENT = {
   },
   pilot: {
     title: "Ayentra Plans & Founding Partners",
-    body: `<h4>Pricing Across All Stacks</h4><p>Every plan supports all 8 language adapters with zero per-language surcharges.</p><p><strong>Developer (Free):</strong> Local CLI checks, <code>ayentra scan</code>, <code>ayentra languages</code>, and baselines.</p><p><strong>Team ($249/mo):</strong> 1,000 CI runs, SARIF 2.1.0, JUnit XML, and GitHub PR checks.</p><p><strong>Scale ($999/mo):</strong> 5,000 CI runs, concurrency race exploration, and 3-stage sandbox repair.</p><p><strong>Founding Partners / Enterprise ($2,500 to $5,000/mo):</strong> Custom runners and dedicated workflow onboarding via <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>`
+    body: `<h4>Flat Repo &amp; Run Pricing (Zero Seat Tax)</h4><p>Every tier covers all 8 language adapters with zero per-developer fees.</p><p><strong>Developer ($0):</strong> Unlimited single-file offline CLI checks and 8-language <code>ayentra scan</code>.</p><p><strong>Starter ($29/mo or $279/yr):</strong> 1,000 CI runs/mo, up to 12 repos, multi-file CI, and SARIF 2.1.0.</p><p><strong>Team ($149/mo or $1,429/yr):</strong> 6,000 CI runs/mo, up to 40 repos, concurrency scheduler, PR bot, and 14-day free trial.</p><p><strong>Scale ($499/mo or $4,790/yr):</strong> 24,000 CI runs/mo, unlimited repos, 3-gate sandbox repair, and Ed25519 receipts.</p><p><strong>Enterprise ($1,500 to $3,500/mo):</strong> Dedicated VPC runners via <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>`
+  },
+  trial: {
+    title: "Start Your 14-Day Free Team Trial (No Card)",
+    body: `<h4>60-Second Self-Serve Setup</h4><p>Run up to 1,000 Team CI checks across 40 repos for 14 days with zero credit card required.</p><p><strong>1. Sample Trial Key:</strong> <code>AYENTRA-TRIAL-TEAM-14D</code> <button type="button" class="btn-secondary btn-sm" data-copy="AYENTRA-TRIAL-TEAM-14D">Copy Key</button></p><p><strong>2. Local CLI Login:</strong></p><pre class="inline-code-box">pip install ayentra &amp;&amp; ayentra auth login --key AYENTRA-TRIAL-TEAM-14D</pre><p style="margin-top: 10px;"><strong>3. GitHub Action (.github/workflows/ayentra.yml):</strong></p><pre class="inline-code-box">name: Ayentra Gate\non: [pull_request]\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: Somay-Saini/ayentra-ai@main\n        with:\n          target: src/</pre><p style="margin-top: 10px;">Need a custom org trial key or promo code <code>FOUNDINGBUILDER</code>? Email <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>`
   }
 };
+
+const BILLING_PLANS = {
+  monthly: {
+    starter: { priceHtml: `$29 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span>`, sub: "Flat repo pricing (or $279/yr)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPTZAwuxWOw76whvow?quantity=1", label: "Get Ayentra Starter" },
+    team: { priceHtml: `$149 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span>`, sub: "Unlimited devs (or $1,429/yr)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPbm5xu3A9YZEVxA3t?quantity=1", label: "Subscribe Now" },
+    scale: { priceHtml: `$499 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span>`, sub: "Unlimited repos (or $4,790/yr)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPgFnu7J4IBUBBxh8B?quantity=1", label: "Get Ayentra Scale" }
+  },
+  annual: {
+    starter: { priceHtml: `$279 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ yr</span>`, sub: "$23.25/mo effective (Save 20%)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPZlVzs2JY4pY2MSS4?quantity=1", label: "Get Starter Annual" },
+    team: { priceHtml: `$1,429 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ yr</span>`, sub: "$119/mo effective (Save 20%)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPeC8p0G2iwiNQxbLx?quantity=1", label: "Subscribe Annual" },
+    scale: { priceHtml: `$4,790 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ yr</span>`, sub: "$399/mo effective (Save 20% via Invoice)", url: "mailto:ayentra.ai@gmail.com?subject=Ayentra%20Scale%20Annual%20(%244%2C790%2Fyr)%20Invoice", label: "Request Annual Invoice" }
+  }
+};
+
+function switchBillingCycle(cycle) {
+  const cfg = BILLING_PLANS[cycle];
+  if (!cfg) return;
+  document.querySelectorAll(".billing-btn[data-billing]").forEach((btn) => {
+    const active = btn.getAttribute("data-billing") === cycle;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  for (const tier of ["starter", "team", "scale"]) {
+    const valEl = document.getElementById(`price-${tier}-val`);
+    const subEl = document.getElementById(`price-${tier}-sub`);
+    const ctaEl = document.getElementById(`cta-${tier}-checkout`);
+    if (valEl) valEl.innerHTML = cfg[tier].priceHtml;
+    if (subEl) subEl.textContent = cfg[tier].sub;
+    if (ctaEl) {
+      ctaEl.setAttribute("href", cfg[tier].url);
+      ctaEl.textContent = cfg[tier].label;
+      if (cfg[tier].url.startsWith("mailto:")) {
+        ctaEl.removeAttribute("target");
+        ctaEl.removeAttribute("rel");
+      } else {
+        ctaEl.setAttribute("target", "_blank");
+        ctaEl.setAttribute("rel", "noopener noreferrer");
+      }
+    }
+  }
+}
 
 let currentScenarioId = "double_spend_ts";
 let currentViewMode = "inspector";
@@ -766,19 +811,23 @@ async function checkLicenseBalance() {
     }
   } catch (_err) {
     if (btn) { btn.disabled = false; btn.textContent = "Check Balance"; }
-    if (key === "AYENTRA-TEAM-DEMO" || key === "AYENTRA-SCALE-DEMO") {
-      const isScale = key.includes("SCALE");
-      const total = isScale ? 5000 : 1000;
-      const rem = isScale ? 4720 : 842;
+    const ku = key.toUpperCase();
+    if (ku === "AYENTRA-STARTER-DEMO" || ku === "AYENTRA-TEAM-DEMO" || ku === "AYENTRA-SCALE-DEMO" || ku === "AYENTRA-TRIAL-TEAM-14D") {
+      const isScale = ku.includes("SCALE");
+      const isStarter = ku.includes("STARTER");
+      const isTrial = ku.includes("TRIAL");
+      const total = isScale ? 24000 : (isStarter || isTrial ? 1000 : 6000);
+      const used = isTrial ? 45 : (isScale ? 1420 : (isStarter ? 140 : 580));
+      const rem = total - used;
       const pct = Math.round((rem / total) * 100);
       if (modePill) {
         modePill.textContent = "SAMPLE DEMO PREVIEW (Simulated Record)";
         modePill.className = "status-pill pill-warn";
       }
-      document.getElementById("portal-plan-name").textContent = (isScale ? "Ayentra Scale" : "Ayentra Team") + " (Demo)";
-      document.getElementById("portal-plan-price").textContent = isScale ? "$999 / month" : "$249 / month";
+      document.getElementById("portal-plan-name").textContent = (isScale ? "Ayentra Scale" : (isStarter ? "Ayentra Starter" : (isTrial ? "Ayentra Team (14-Day Trial)" : "Ayentra Team"))) + " (Demo)";
+      document.getElementById("portal-plan-price").textContent = isScale ? "$499 / month" : (isStarter ? "$29 / month" : (isTrial ? "$0 (14-Day Trial)" : "$149 / month"));
       document.getElementById("portal-credits-metric").textContent = `${rem.toLocaleString()} / ${total.toLocaleString()} Runs`;
-      document.getElementById("portal-credits-used").textContent = `${(total - rem).toLocaleString()} sample runs used`;
+      document.getElementById("portal-credits-used").textContent = `${used.toLocaleString()} sample runs used`;
       document.getElementById("portal-percent-text").textContent = `${pct}% Available`;
       document.getElementById("portal-progress-bar").style.width = `${pct}%`;
       document.getElementById("portal-renewal-date").textContent = "Sample Record Only";
@@ -805,6 +854,9 @@ function setupEventDelegation() {
 
     const bBtn = e.target.closest("[data-bench-scope]");
     if (bBtn) { renderBenchmarkScope(bBtn.getAttribute("data-bench-scope")); return; }
+
+    const billBtn = e.target.closest("[data-billing]");
+    if (billBtn) { switchBillingCycle(billBtn.getAttribute("data-billing")); return; }
 
     const modalBtn = e.target.closest("[data-modal]");
     if (modalBtn) { openModal(modalBtn.getAttribute("data-modal")); return; }
