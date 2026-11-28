@@ -32,7 +32,7 @@ from ayentra.report import VerificationReport, build_verification_report
 from ayentra.sarif import build_sarif_report, polyglot_to_sarif, to_sarif
 from ayentra.studio import StudioHandler, create_studio_server, execute_full_check, run_studio_server
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 
 __all__ = [
     "ASTAnalysisResult",

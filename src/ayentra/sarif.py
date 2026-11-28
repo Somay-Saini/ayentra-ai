@@ -13,7 +13,7 @@ def _driver_version() -> str:
 
         return __version__
     except Exception:
-        return "1.0.2"
+        return "1.0.3"
 
 
 _RULE_CATALOG: dict[str, dict[str, Any]] = {
