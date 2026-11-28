@@ -497,7 +497,7 @@ const BILLING_PLANS = {
   annual: {
     starter: { priceHtml: `$279 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ yr</span>`, sub: "$23.25/mo effective (Save 20%)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPZlVzs2JY4pY2MSS4?quantity=1", label: "Get Starter Annual" },
     team: { priceHtml: `$1,429 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ yr</span>`, sub: "$119/mo effective (Save 20%)", url: "https://checkout.dodopayments.com/buy/pdt_0NsvPeC8p0G2iwiNQxbLx?quantity=1", label: "Subscribe Annual" },
-    scale: { priceHtml: `$4,790 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ yr</span>`, sub: "$399/mo effective (Save 20% via Invoice)", url: "mailto:ayentra.ai@gmail.com?subject=Ayentra%20Scale%20Annual%20(%244%2C790%2Fyr)%20Invoice", label: "Request Annual Invoice" }
+    scale: { priceHtml: `Not Available`, sub: "Annual billing pending higher Dodo limit ($4,790/yr)", url: "", label: "Not Available (Annual)", disabled: true }
   }
 };
 
@@ -516,10 +516,20 @@ function switchBillingCycle(cycle) {
     if (valEl) valEl.innerHTML = cfg[tier].priceHtml;
     if (subEl) subEl.textContent = cfg[tier].sub;
     if (ctaEl) {
-      ctaEl.setAttribute("href", cfg[tier].url);
       ctaEl.textContent = cfg[tier].label;
       ctaEl.removeAttribute("target");
       ctaEl.removeAttribute("rel");
+      if (cfg[tier].disabled) {
+        ctaEl.removeAttribute("href");
+        ctaEl.setAttribute("aria-disabled", "true");
+        ctaEl.classList.remove("btn-primary");
+        ctaEl.classList.add("btn-secondary", "btn-disabled");
+      } else {
+        ctaEl.setAttribute("href", cfg[tier].url);
+        ctaEl.removeAttribute("aria-disabled");
+        ctaEl.classList.remove("btn-secondary", "btn-disabled");
+        ctaEl.classList.add("btn-primary");
+      }
     }
   }
 }
@@ -852,6 +862,13 @@ function setupEventDelegation() {
 
     const billBtn = e.target.closest("[data-billing]");
     if (billBtn) { switchBillingCycle(billBtn.getAttribute("data-billing")); return; }
+
+    const disabledCta = e.target.closest(".btn-disabled[aria-disabled='true']");
+    if (disabledCta) {
+      e.preventDefault();
+      showToast("Scale Annual is temporarily unavailable until higher Dodo cart limit.");
+      return;
+    }
 
     const modalBtn = e.target.closest("[data-modal]");
     if (modalBtn) { openModal(modalBtn.getAttribute("data-modal")); return; }
