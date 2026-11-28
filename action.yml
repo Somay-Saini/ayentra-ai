@@ -7,6 +7,10 @@ branding:
   color: 'blue'
 
 inputs:
+  mode:
+    description: 'Verification mode: check (contract verification) or scan (AST & concurrency static scan)'
+    required: false
+    default: 'check'
   target:
     description: 'Path to target Python file or directory to verify'
     required: false
@@ -88,6 +92,7 @@ runs:
     - name: Run Ayentra Verification Gate
       shell: bash
       env:
+        MODE: ${{ inputs.mode }}
         TARGET: ${{ inputs.target }}
         SEED: ${{ inputs.seed }}
         MAX_EXAMPLES: ${{ inputs.max-examples }}
@@ -101,33 +106,47 @@ runs:
         JUNIT_OUT: ${{ inputs.junit-out }}
         CHANGED_ONLY: ${{ inputs.changed-only }}
       run: |
-        args=("check" "$TARGET" "--seed" "$SEED" "--max-examples" "$MAX_EXAMPLES" "--json-out" "$JSON_OUT")
-        if [ -n "$AYENTRA_API_KEY" ]; then
-          args+=("--api-key" "$AYENTRA_API_KEY")
+        if [ "$MODE" = "scan" ]; then
+          args=("scan" "$TARGET" "--json-out" "$JSON_OUT")
+          if [ -n "$SARIF_OUT" ]; then
+            args+=("--sarif" "$SARIF_OUT")
+          fi
+          if [ "$CHANGED_ONLY" = "true" ]; then
+            args+=("--changed-only")
+          fi
+          ayentra "${args[@]}"
+          if [ "$STEP_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$JSON_OUT" ]; then
+            python -c "import json, os; d=json.load(open(os.environ['JSON_OUT'], encoding='utf-8')); files=d.get('files', []); total_f=sum(len(x.get('findings', [])) for x in files); open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8').write(f'## Ayentra AST & Concurrency Scan\n- **Files scanned:** {len(files)}\n- **Total findings:** {total_f}\n')"
+          fi
+        else
+          args=("check" "$TARGET" "--seed" "$SEED" "--max-examples" "$MAX_EXAMPLES" "--json-out" "$JSON_OUT")
+          if [ -n "$AYENTRA_API_KEY" ]; then
+            args+=("--api-key" "$AYENTRA_API_KEY")
+          fi
+          if [ -n "$SARIF_OUT" ]; then
+            args+=("--sarif" "$SARIF_OUT")
+          fi
+          if [ -n "$BASELINE_PATH" ]; then
+            args+=("--baseline" "$BASELINE_PATH")
+          fi
+          if [ -n "$JUNIT_OUT" ]; then
+            args+=("--junit" "$JUNIT_OUT")
+          fi
+          if [ "$CHANGED_ONLY" = "true" ]; then
+            args+=("--changed-only")
+          fi
+          PR_OUT="$PR_COMMENT_OUT"
+          if [ -z "$PR_OUT" ] && [ "$POST_PR_COMMENT" = "true" ]; then
+            PR_OUT="ayentra-pr-comment.md"
+          fi
+          if [ -n "$PR_OUT" ]; then
+            args+=("--pr-comment" "$PR_OUT")
+          fi
+          if [ "$STEP_SUMMARY" = "true" ]; then
+            args+=("--step-summary")
+          fi
+          ayentra "${args[@]}"
         fi
-        if [ -n "$SARIF_OUT" ]; then
-          args+=("--sarif" "$SARIF_OUT")
-        fi
-        if [ -n "$BASELINE_PATH" ]; then
-          args+=("--baseline" "$BASELINE_PATH")
-        fi
-        if [ -n "$JUNIT_OUT" ]; then
-          args+=("--junit" "$JUNIT_OUT")
-        fi
-        if [ "$CHANGED_ONLY" = "true" ]; then
-          args+=("--changed-only")
-        fi
-        PR_OUT="$PR_COMMENT_OUT"
-        if [ -z "$PR_OUT" ] && [ "$POST_PR_COMMENT" = "true" ]; then
-          PR_OUT="ayentra-pr-comment.md"
-        fi
-        if [ -n "$PR_OUT" ]; then
-          args+=("--pr-comment" "$PR_OUT")
-        fi
-        if [ "$STEP_SUMMARY" = "true" ]; then
-          args+=("--step-summary")
-        fi
-        ayentra "${args[@]}"
 
     - name: Post PR Review Comment
       if: ${{ inputs.post-pr-comment == 'true' && github.event_name == 'pull_request' }}
