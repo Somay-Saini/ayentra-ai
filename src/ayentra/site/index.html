@@ -647,6 +647,7 @@ $ pip install --require-hashes -r requirements-security.txt
       </div>
 
       <div class="billing-toggle-wrap">
+        <div class="billing-toggle-label">Choose Billing Cycle</div>
         <div class="billing-toggle" role="radiogroup" aria-label="Billing interval">
           <button type="button" class="billing-btn active" data-billing="monthly" role="radio" aria-checked="true" id="billing-monthly-btn">Monthly</button>
           <button type="button" class="billing-btn" data-billing="annual" role="radio" aria-checked="false" id="billing-annual-btn">Annual <span class="badge-discount">Save 20%</span></button>
@@ -659,8 +660,8 @@ $ pip install --require-hashes -r requirements-security.txt
           <h3 class="card-title">Developer</h3>
           <div class="metric-value" style="margin-bottom: 4px;">$0</div>
           <div class="tier-subprice">Free offline CLI forever</div>
-          <p class="card-copy">Unlimited local single-file checks and 8-language <code>ayentra scan</code> with zero cloud egress.</p>
-          <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
+          <p class="card-copy" style="flex: 0;">Unlimited local single-file checks and 8-language <code>ayentra scan</code> with zero cloud egress.</p>
+          <ul class="pricing-list">
             <li><span class="check-icon">&#10003;</span> Unlimited local single-file runs</li>
             <li><span class="check-icon">&#10003;</span> All 8 language structural adapters</li>
             <li><span class="check-icon">&#10003;</span> Baseline &amp; regression test emission</li>
@@ -673,8 +674,8 @@ $ pip install --require-hashes -r requirements-security.txt
           <h3 class="card-title">Ayentra Starter</h3>
           <div class="metric-value" style="margin-bottom: 4px;" id="price-starter-val">$29 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
           <div class="tier-subprice" id="price-starter-sub">Flat repo pricing (or $279/yr)</div>
-          <p class="card-copy">Multi-file repo checks and SARIF exports for indie builders and seed startups.</p>
-          <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
+          <p class="card-copy" style="flex: 0;">Multi-file repo checks and SARIF exports for indie builders and seed startups.</p>
+          <ul class="pricing-list">
             <li><span class="check-icon">&#10003;</span> 1,000 CI verification runs / month</li>
             <li><span class="check-icon">&#10003;</span> Up to 12 repositories connected</li>
             <li><span class="check-icon">&#10003;</span> Multi-file CI &amp; SARIF 2.1.0 export</li>
@@ -687,8 +688,8 @@ $ pip install --require-hashes -r requirements-security.txt
           <h3 class="card-title">Ayentra Team</h3>
           <div class="metric-value" style="margin-bottom: 4px;" id="price-team-val">$149 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
           <div class="tier-subprice" id="price-team-sub">Unlimited devs (or $1,429/yr)</div>
-          <p class="card-copy">Full concurrency scheduler, GitHub PR bot diffs, and shared CI gates without seat taxes.</p>
-          <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
+          <p class="card-copy" style="flex: 0;">Full concurrency scheduler, GitHub PR bot diffs, and shared CI gates without seat taxes.</p>
+          <ul class="pricing-list">
             <li><span class="check-icon">&#10003;</span> 6,000 CI verification runs / month</li>
             <li><span class="check-icon">&#10003;</span> Up to 40 repositories, unlimited devs</li>
             <li><span class="check-icon">&#10003;</span> PR bot comments &amp; concurrency races</li>
@@ -704,8 +705,8 @@ $ pip install --require-hashes -r requirements-security.txt
           <h3 class="card-title">Ayentra Scale</h3>
           <div class="metric-value" style="margin-bottom: 4px;" id="price-scale-val">$499 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
           <div class="tier-subprice" id="price-scale-sub">Unlimited repos (or $4,790/yr)</div>
-          <p class="card-copy">Deep async/thread race exploration plus automated 3-gate sandbox repair and signed receipts.</p>
-          <ul style="list-style: none; margin-bottom: 18px; font-size: 13.5px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 7px;">
+          <p class="card-copy" style="flex: 0;">Deep async/thread race exploration plus automated 3-gate sandbox repair and signed receipts.</p>
+          <ul class="pricing-list">
             <li><span class="check-icon">&#10003;</span> 24,000 CI verification runs / month</li>
             <li><span class="check-icon">&#10003;</span> Unlimited repositories</li>
             <li><span class="check-icon">&#10003;</span> 3-gate repair &amp; Ed25519 receipts</li>

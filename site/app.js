@@ -484,7 +484,7 @@ const MODAL_CONTENT = {
   },
   trial: {
     title: "Start Your 14-Day Free Team Trial (No Card)",
-    body: `<h4>60-Second Self-Serve Setup</h4><p>Run up to 1,000 Team CI checks across 40 repos for 14 days with zero credit card required.</p><p><strong>1. Sample Trial Key:</strong> <code>AYENTRA-TRIAL-TEAM-14D</code> <button type="button" class="btn-secondary btn-sm" data-copy="AYENTRA-TRIAL-TEAM-14D">Copy Key</button></p><p><strong>2. Local CLI Login:</strong></p><pre class="inline-code-box">pip install ayentra &amp;&amp; ayentra auth login --key AYENTRA-TRIAL-TEAM-14D</pre><p style="margin-top: 10px;"><strong>3. GitHub Action (.github/workflows/ayentra.yml):</strong></p><pre class="inline-code-box">name: Ayentra Gate\non: [pull_request]\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: Somay-Saini/ayentra-ai@main\n        with:\n          target: src/</pre><p style="margin-top: 10px;">Need a custom org trial key or promo code <code>FOUNDINGBUILDER</code>? Email <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>`
+    body: `<h4>60-Second Self-Serve Setup</h4><p>Run up to 1,000 Team CI checks across 40 repos for 14 days with zero credit card required.</p><p style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong>1. Trial Key:</strong> <code>AYENTRA-TRIAL-TEAM-14D</code> <button type="button" class="btn-secondary btn-sm" data-copy="AYENTRA-TRIAL-TEAM-14D">Copy Key</button> <button type="button" class="btn-primary btn-sm" data-action="activate-trial-portal">Verify in Portal</button></p><p><strong>2. Local CLI Login:</strong></p><pre class="inline-code-box">pip install ayentra &amp;&amp; ayentra auth login --key AYENTRA-TRIAL-TEAM-14D</pre><p style="margin-top: 10px;"><strong>3. GitHub Action (.github/workflows/ayentra.yml):</strong></p><pre class="inline-code-box">name: Ayentra Gate\non: [pull_request]\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: Somay-Saini/ayentra-ai@main\n        with:\n          target: src/</pre><p style="margin-top: 10px;">Need a custom org trial key or promo code <code>FOUNDINGBUILDER</code>? Email <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>`
   }
 };
 
@@ -886,6 +886,14 @@ function setupEventDelegation() {
     else if (action === "copy-quickstart") copyToClipboard(QUICKSTART_TABS[currentQuickstartTab].raw, "Copied quickstart snippet");
     else if (action === "copy-sbom") copyToClipboard(SBOM_TABS[currentSbomTab].raw, "Copied SBOM snippet");
     else if (action === "portal-check") checkLicenseBalance();
+    else if (action === "activate-trial-portal") {
+      closeModal();
+      const inp = document.getElementById("portal-license-input");
+      if (inp) inp.value = "AYENTRA-TRIAL-TEAM-14D";
+      checkLicenseBalance();
+      const portalEl = document.getElementById("portal");
+      if (portalEl) portalEl.scrollIntoView({ behavior: "smooth" });
+    }
     else if (action === "close-modal") closeModal();
     else if (action === "accept-cookies") acceptCookies();
     else if (action === "copy-ci-summary") {
