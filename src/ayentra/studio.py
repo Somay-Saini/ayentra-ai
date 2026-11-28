@@ -83,6 +83,21 @@ def apply_verified_patch_for_target(
     }
 
 
+_LIBRARY_TEST_HELPER_NAMES = {"test_utils.py", "test_helpers.py", "test_helper.py", "test_support.py"}
+
+
+def is_skippable_test_file(path: Path, root_dir: Path | None = None) -> bool:
+    """Return True for test modules while preserving package helper modules like test_utils.py."""
+    name = path.name
+    if name in _LIBRARY_TEST_HELPER_NAMES:
+        try:
+            rel_parts = path.relative_to(root_dir).parts if root_dir is not None else path.parts
+        except ValueError:
+            rel_parts = path.parts
+        return any(part in {"test", "tests"} for part in rel_parts[:-1])
+    return name.startswith("test_") or name.endswith("_test.py")
+
+
 def discover_python_targets(workspace_root: Path) -> list[str]:
     # ponytail: simple rglob with clean exclusions
     targets: list[str] = []
@@ -90,7 +105,7 @@ def discover_python_targets(workspace_root: Path) -> list[str]:
     for p in workspace_root.rglob("*.py"):
         if any(part in excluded_dirs for part in p.parts):
             continue
-        if not p.name.startswith("test_"):
+        if not is_skippable_test_file(p, workspace_root):
             rel = p.relative_to(workspace_root).as_posix()
             targets.append(rel)
     return sorted(targets)

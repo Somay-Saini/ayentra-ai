@@ -213,6 +213,7 @@ def to_sarif(
 def polyglot_to_sarif(
     scan_results: list[Any],
     root_dir: Path | None = None,
+    python_results: list[tuple[Path, Any]] | None = None,
 ) -> dict[str, Any]:
     """Generate OASIS SARIF 2.1.0 report for multi-language static and concurrency findings."""
     if root_dir is None:
@@ -252,6 +253,51 @@ def polyglot_to_sarif(
                             "physicalLocation": {
                                 "artifactLocation": {"uri": rel_uri, "uriBaseId": "%SRCROOT%"},
                                 "region": {"startLine": max(1, int(finding.lineno)), "startColumn": 1},
+                            }
+                        }
+                    ],
+                }
+            )
+
+    for py_path, ast_res in python_results or []:
+        rel_uri = _format_relative_path(Path(py_path), root_dir)
+        for suggestion in getattr(ast_res, "suggestions", []):
+            cat = str(getattr(suggestion, "category", "invariant") or "invariant")
+            rid = f"AYENTRA-PY-{cat.upper().replace(' ', '_').replace('-', '_')}"
+            sev = str(getattr(suggestion, "severity", "medium") or "medium").lower()
+            level = sev_to_level.get(sev, "warning")
+            rationale = str(getattr(suggestion, "rationale", "") or "")
+            suggested_expr = str(getattr(suggestion, "suggested_expression", "") or "")
+            target_name = str(getattr(suggestion, "target_name", "") or "module")
+            lineno = max(1, int(getattr(suggestion, "lineno", 1)))
+            if rid not in rule_index:
+                rule_index[rid] = len(rules)
+                rules.append(
+                    {
+                        "id": rid,
+                        "name": rid,
+                        "shortDescription": {"text": rationale or f"Python {cat} finding"},
+                        "defaultConfiguration": {"level": level},
+                        "help": {"text": suggested_expr or rationale},
+                        "properties": {
+                            "tags": ["python", cat, "ast-native"],
+                        },
+                    }
+                )
+            msg = f"[Python Native Engine] {target_name}: {rationale}"
+            if suggested_expr:
+                msg = f"{msg} Suggested: {suggested_expr}"
+            sarif_results.append(
+                {
+                    "ruleId": rid,
+                    "ruleIndex": rule_index[rid],
+                    "level": level,
+                    "message": {"text": msg.strip()},
+                    "locations": [
+                        {
+                            "physicalLocation": {
+                                "artifactLocation": {"uri": rel_uri, "uriBaseId": "%SRCROOT%"},
+                                "region": {"startLine": lineno, "startColumn": 1},
                             }
                         }
                     ],

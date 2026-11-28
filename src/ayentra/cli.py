@@ -53,7 +53,7 @@ from ayentra.universal_ir import (
 from ayentra.repair import generate_and_verify_patch, verify_candidate_source
 from ayentra.report import print_diagnostic_report
 from ayentra.sarif import build_sarif_report, polyglot_to_sarif
-from ayentra.studio import discover_python_targets, execute_full_check, run_studio_server
+from ayentra.studio import discover_python_targets, execute_full_check, is_skippable_test_file, run_studio_server
 
 
 _SKIP_CHECK_DIRS = {
@@ -99,7 +99,7 @@ def _discover_check_files(root_dir: Path, exclude_patterns: Sequence[str] | None
     for p in sorted(root_dir.rglob("*.py")):
         if any(part in _SKIP_CHECK_DIRS or part.endswith(".egg-info") for part in p.parts):
             continue
-        if p.name.startswith("test_") or p.name.endswith("_test.py") or p.name == "__init__.py":
+        if is_skippable_test_file(p, root_dir) or p.name == "__init__.py":
             continue
         rp = p.resolve()
         if rp not in seen and not _matches_exclude(rp, root_dir, exclude_patterns):
@@ -1913,6 +1913,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             poly_results = [r for r in poly_results if Path(r.filepath).resolve() in changed_set]
 
         scan_rows: list[dict[str, Any]] = []
+        py_sarif_results: list[tuple[Path, Any]] = []
         table = Table(title="Ayentra Polyglot Scan", show_header=True, header_style="bold")
         table.add_column("File")
         table.add_column("Adapter")
@@ -1924,6 +1925,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ast_res = analyze_source(py_f)
             except SyntaxError:
                 continue
+            py_sarif_results.append((py_f, ast_res))
             contracts_cnt = len(ast_res.explicit_decorator_lines)
             findings_cnt = len(ast_res.suggestions)
             try:
@@ -1982,7 +1984,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_p.write_text(json.dumps({"target": target_path.as_posix(), "files": scan_rows}, indent=2) + "\n", encoding="utf-8")
             console.print(f"[dim]Wrote polyglot scan JSON to {out_p.as_posix()}[/dim]")
         if getattr(args, "sarif", None):
-            sarif_doc = polyglot_to_sarif(poly_results, root_dir=target_path if target_path.is_dir() else target_path.parent)
+            sarif_doc = polyglot_to_sarif(poly_results, root_dir=target_path if target_path.is_dir() else target_path.parent, python_results=py_sarif_results)
             sarif_p = Path(args.sarif)
             sarif_p.parent.mkdir(parents=True, exist_ok=True)
             sarif_p.write_text(json.dumps(sarif_doc, indent=2) + "\n", encoding="utf-8")

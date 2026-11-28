@@ -125,3 +125,32 @@ def test_ts_async_arrow_property_and_clean_go_rust_repair_quotes(tmp_path: Path)
     rs_patch = synthesize_polyglot_patch(rs_file)
     assert '.ok_or("insufficient balance")?;' in rs_patch.patched_source or "balance" in rs_patch.patched_source
     assert r'\"insufficient balance\"' not in rs_patch.patched_source
+
+
+def test_scan_sarif_includes_python_findings_and_test_utils(tmp_path: Path) -> None:
+    pkg = tmp_path / "mypkg"
+    pkg.mkdir()
+    (pkg / "test_utils.py").write_text(
+        "def divide_amount(a: int, b: int) -> float:\n    return a / b\n",
+        encoding="utf-8",
+    )
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_sample.py").write_text(
+        "def test_ok() -> None:\n    assert True\n",
+        encoding="utf-8",
+    )
+    json_out = tmp_path / "scan.json"
+    sarif_out = tmp_path / "scan.sarif"
+    rc = main(["scan", str(tmp_path), "--json-out", str(json_out), "--sarif", str(sarif_out)])
+    assert rc == 0
+    import json
+    scan_data = json.loads(json_out.read_text(encoding="utf-8"))
+    scanned_files = {row["file"] for row in scan_data["files"]}
+    assert "mypkg/test_utils.py" in scanned_files
+    assert "tests/test_sample.py" not in scanned_files
+    sarif_data = json.loads(sarif_out.read_text(encoding="utf-8"))
+    results = sarif_data["runs"][0]["results"]
+    assert len(results) >= 1
+    uris = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results}
+    assert "mypkg/test_utils.py" in uris
