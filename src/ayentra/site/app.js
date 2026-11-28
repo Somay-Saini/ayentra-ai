@@ -518,13 +518,8 @@ function switchBillingCycle(cycle) {
     if (ctaEl) {
       ctaEl.setAttribute("href", cfg[tier].url);
       ctaEl.textContent = cfg[tier].label;
-      if (cfg[tier].url.startsWith("mailto:")) {
-        ctaEl.removeAttribute("target");
-        ctaEl.removeAttribute("rel");
-      } else {
-        ctaEl.setAttribute("target", "_blank");
-        ctaEl.setAttribute("rel", "noopener noreferrer");
-      }
+      ctaEl.removeAttribute("target");
+      ctaEl.removeAttribute("rel");
     }
   }
 }
