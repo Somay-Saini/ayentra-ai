@@ -214,7 +214,7 @@ def polyglot_to_sarif(
     scan_results: list[Any],
     root_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Generate OASIS SARIF 2.1.0 report for Go and TypeScript static preview findings."""
+    """Generate OASIS SARIF 2.1.0 report for multi-language static and concurrency findings."""
     if root_dir is None:
         root_dir = Path.cwd()
 

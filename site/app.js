@@ -1,84 +1,114 @@
 // ============================================================================
-// Ayentra Interactive Demo Engine & Live PR Bot Simulator
-// Zero AI Slop. Zero Em-Dashes. 100% Deterministic Receipts.
+// Ayentra Interactive Playground, Benchmark Explorer & Portal Engine
+// Strict CSP Compliant (Zero inline eval / Zero inline event attributes)
 // ============================================================================
 
 const SCENARIOS = {
-  scheduler: {
-    id: "scheduler",
-    title: "Scheduler TOCTOU Race Condition",
-    file: "examples/scheduler_race.py",
-    tag: "Concurrency Invariant",
-    code: `<span class="kw">from</span> __future__ <span class="kw">import</span> annotations
-<span class="kw">from</span> ayentra.contracts <span class="kw">import</span> domain, invariant
+  double_spend_ts: {
+    id: "double_spend_ts",
+    language: "typescript",
+    title: "Async Escrow Double Spend",
+    file: "examples/polyglot/escrow_service.ts",
+    tag: "TypeScript + Node.js Dynamic",
+    whyMissed: "Why normal tests miss it: Sequential unit calls finish before another request arrives, leaving available = 400. When two concurrent withdrawals interleave across await, both pass the guard.",
+    verdict: "VIOLATION_VERIFIED",
+    engine: "Node.js Dynamic + Promise.all Race Explorer",
+    cases: 13,
+    schedules: 2,
+    timeMs: 267.9,
+    counterexample: "EscrowService.holdFunds('600') || EscrowService.holdFunds('600')",
+    trace: "Worker 1 reads available=1000, pauses at await Promise.resolve().\nWorker 2 reads available=1000, pauses at await.\nBoth resume -> available becomes -200, escrow becomes 1200.\nInvariant (this.escrow >= 0 && this.available >= 0) FAILED.",
+    sandboxVerified: true,
+    sandboxLabel: "3-Gate Node.js Sandbox: PASS",
+    plainBug: "Async TOCTOU race in EscrowService.holdFunds allows concurrent calls to bypass available balance guard across await.",
+    businessRisk: "Critical risk: Negative escrow overdraft and double-spending under parallel API requests.",
+    mergeCmd: "ayentra apply-patch examples/polyglot/escrow_service.ts --yes",
+    verifiedDiff: `--- a/escrow_service.ts
++++ b/escrow_service.ts
+@@ -1,14 +1,26 @@
+ export class EscrowService {
++  private _lock: Promise<void> = Promise.resolve();
+   private available = 1000;
+   private escrow = 0;
+ 
+   async holdFunds(rawAmount: string): Promise<void> {
+-    const amount = parseFloat(rawAmount);
+-    if (this.available >= amount) {
+-      await Promise.resolve();
+-      this.available -= amount;
+-      this.escrow += amount;
+-    }
++    const prev = this._lock;
++    let release = () => {};
++    this._lock = new Promise<void>((r) => { release = r; });
++    await prev;
++    try {
++      const amount = parseFloat(rawAmount);
++      if (!Number.isFinite(amount) || amount <= 0) {
++        throw new RangeError("amount must be finite positive");
++      }
++      if (this.available >= amount) {
++        await Promise.resolve();
++        this.available -= amount;
++        this.escrow += amount;
++      }
++    } finally {
++      release();
++    }
+   }
+ }`,
+    code: `<span class="cmt">// ayentra:invariant(this.escrow >= 0 && this.available >= 0)</span>
+<span class="kw">export class</span> <span class="fn">EscrowService</span> {
+  <span class="kw">private</span> available = <span class="num">1000</span>;
+  <span class="kw">private</span> escrow = <span class="num">0</span>;
 
-<span class="dec">@invariant</span>(
-    <span class="str">"0 <= self.allocated <= self.capacity"</span>,
-    description=<span class="str">"Allocated compute units must never be negative or exceed cluster capacity"</span>,
-    check_concurrency=<span class="kw">True</span>,
-)
-<span class="kw">class</span> <span class="fn">ResourceScheduler</span>:
-    <span class="kw">def</span> <span class="fn">__init__</span>(self, capacity: <span class="kw">int</span> = <span class="num">10</span>) -> <span class="kw">None</span>:
-        self.capacity = capacity
-        self.allocated = <span class="num">0</span>
-
-    <span class="dec">@domain</span>(amount=(<span class="num">-20</span>, <span class="num">20</span>))
-    <span class="kw">def</span> <span class="fn">allocate</span>(self, amount: <span class="kw">int</span>) -> <span class="kw">bool</span>:
-        <span class="kw">if</span> self.allocated + amount <= self.capacity:
-            <span class="cmt"># TOCTOU Window: Thread preemption point exposed by sys.settrace</span>
-            self.allocated += amount
-            <span class="kw">return</span> <span class="kw">True</span>
-        <span class="kw">return</span> <span class="kw">False</span>
-
-    <span class="dec">@domain</span>(amount=(<span class="num">-20</span>, <span class="num">20</span>))
-    <span class="kw">def</span> <span class="fn">release</span>(self, amount: <span class="kw">int</span>) -> <span class="kw">bool</span>:
-        <span class="kw">if</span> self.allocated - amount >= <span class="num">0</span>:
-            self.allocated -= amount
-            <span class="kw">return</span> <span class="kw">True</span>
-        <span class="kw">return</span> <span class="kw">False</span>`,
-
-    verifiedDiff: `--- a/examples/scheduler_race.py
-+++ b/examples/scheduler_race.py
-@@ -16,3 +16,6 @@
-     def allocate(self, amount: int) -> bool:
-+        if amount <= 0:
-+            return False
-         if self.allocated + amount <= self.capacity:
-             self.allocated += amount`,
-
-    plainBug: "Thread race condition in ResourceScheduler.allocate: concurrent operations violate invariant '0 <= self.allocated <= self.capacity'.",
-    businessRisk: "Rate limiter / cluster capacity breach under concurrent traffic allows double-spend or quota breach.",
-    riskLabel: "High Risk",
-    riskType: "risk-high",
-    mergeCmd: "ayentra apply-patch examples/scheduler_race.py --yes",
-    prTitle: "Fix scheduler capacity bounds and thread race condition",
-
-    violation: {
-      cases: 120,
-      schedules: 64,
-      method: "Deterministic Thread Interleaving (sys.settrace)",
-      counterexample: "Thread A: allocate(amount=5) | Thread B: allocate(amount=6) interleaved at line 18",
-      trace: "Initial: capacity=10, allocated=0\nSchedule: Thread A preempted after condition check (allocated=0).\nThread B executes allocate(6) -> allocated=6.\nThread A resumes -> allocated becomes 11.\nViolation: self.allocated (11) <= self.capacity (10) evaluated to False.",
-      seed: 42,
-      timeMs: 14.8,
-      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  <span class="kw">async</span> <span class="fn">holdFunds</span>(rawAmount: <span class="kw">string</span>, req: { body: Record&lt;<span class="kw">string</span>, unknown&gt; }) {
+    <span class="kw">const</span> amount = parseFloat(rawAmount);
+    <span class="kw">if</span> (<span class="kw">this</span>.available >= amount) {
+      <span class="kw">await</span> Promise.resolve(); <span class="cmt">// Suspends microtask: Worker B enters</span>
+      <span class="kw">this</span>.available -= amount;
+      <span class="kw">this</span>.escrow += amount;
     }
+    <span class="kw">const</span> audit = JSON.parse(rawAmount);
+    Object.assign(<span class="kw">this</span>, req.body);
+  }
+}`
   },
 
-  inventory: {
-    id: "inventory",
-    title: "Inventory Conservation Law",
+  inventory_py: {
+    id: "inventory_py",
+    language: "python",
+    title: "Inventory Over-Allocation",
     file: "examples/inventory_ledger.py",
-    tag: "Conservation Invariant",
-    code: `<span class="kw">from</span> __future__ <span class="kw">import</span> annotations
-<span class="kw">from</span> ayentra.contracts <span class="kw">import</span> domain, invariant
+    tag: "Python Hypothesis + Pytest",
+    whyMissed: "Why normal tests miss it: Hand-written tests pass units=10 or 200. Negative values (-1) pass `units <= self.available`, subtract negative units, and inflate stock.",
+    verdict: "VIOLATION_VERIFIED",
+    engine: "Property Shrinking via Hypothesis",
+    cases: 120,
+    schedules: 0,
+    timeMs: 123.6,
+    counterexample: "InventoryLedger(initial_total=100).reserve(units=-1)",
+    trace: "Initial: available=100, reserved=0\nCall: reserve(units=-1)\nMath: available = 100 - (-1) = 101, reserved = -1\nInvariant (self.reserved >= 0) FAILED.",
+    sandboxVerified: true,
+    sandboxLabel: "3-Gate Pytest Sandbox: PASS",
+    plainBug: "Method InventoryLedger.reserve accepted negative units=-1, violating non-negative reserved conservation.",
+    businessRisk: "Critical risk: Phantom inventory inflation and negative reserve drift.",
+    mergeCmd: "ayentra apply-patch examples/inventory_ledger.py --yes",
+    verifiedDiff: `--- a/examples/inventory_ledger.py
++++ b/examples/inventory_ledger.py
+@@ -12,4 +12,8 @@
+     def reserve(self, units: int) -> None:
++        if units <= 0:
++            raise ValueError("units must be positive")
++        if units > self.available:
++            raise ValueError("Insufficient available stock")
+         self.available -= units
+         self.reserved += units`,
+    code: `<span class="kw">from</span> ayentra.contracts <span class="kw">import</span> domain, invariant
 
-<span class="dec">@invariant</span>(
-    <span class="str">"self.available >= 0 and self.reserved >= 0 and self.available + self.reserved == self.initial_total"</span>,
-    description=<span class="str">"Inventory conservation: available and reserved units must be non-negative and sum to initial_total"</span>,
-)
+<span class="dec">@invariant</span>(<span class="str">"self.available >= 0 and self.reserved >= 0"</span>)
 <span class="kw">class</span> <span class="fn">InventoryLedger</span>:
-    <span class="kw">def</span> <span class="fn">__init__</span>(self, initial_total: <span class="kw">int</span> = <span class="num">100</span>) -> <span class="kw">None</span>:
+    <span class="kw">def</span> <span class="fn">__init__</span>(self, initial_total: <span class="kw">int</span> = <span class="num">100</span>):
         self.initial_total = initial_total
         self.available = initial_total
         self.reserved = <span class="num">0</span>
@@ -87,1305 +117,805 @@ const SCENARIOS = {
     <span class="kw">def</span> <span class="fn">reserve</span>(self, units: <span class="kw">int</span>) -> <span class="kw">None</span>:
         <span class="kw">if</span> units <= self.available:
             self.available -= units
-            self.reserved += units
-
-    <span class="dec">@domain</span>(units=(<span class="num">-50</span>, <span class="num">200</span>))
-    <span class="kw">def</span> <span class="fn">release_reservation</span>(self, units: <span class="kw">int</span>) -> <span class="kw">None</span>:
-        <span class="kw">if</span> units <= self.reserved:
-            self.reserved -= units
-            self.available += units`,
-
-    verifiedDiff: `--- a/examples/inventory_ledger.py
-+++ b/examples/inventory_ledger.py
-@@ -14,4 +14,8 @@
-     def reserve(self, units: int) -> None:
-+        if units <= 0:
-+            raise ValueError("units must be positive")
-+        if units > self.available:
-+            raise ValueError("Insufficient available for operation")
-         self.available -= units
-         self.reserved += units`,
-
-    plainBug: "Method InventoryLedger.reserve failed on input {\"units\": -1}: invariant 'self.available >= 0 and self.reserved >= 0 and self.available + self.reserved == self.initial_total' did not hold.",
-    businessRisk: "Financial balance corruption or negative ledger drift (direct monetary loss).",
-    riskLabel: "Critical Risk",
-    riskType: "risk-critical",
-    mergeCmd: "ayentra apply-patch examples/inventory_ledger.py --yes",
-    prTitle: "Enforce inventory conservation law against negative unit allocations",
-
-    violation: {
-      cases: 120,
-      schedules: 0,
-      method: "Property-Based Shrinking via Hypothesis",
-      counterexample: "reserve(units=-1) on InventoryLedger(initial_total=100)",
-      trace: "Initial: available=100, reserved=0\nCall: reserve(units=-1)\nCalculation: available = 100 - (-1) = 101, reserved = 0 + (-1) = -1\nViolation: self.reserved >= 0 evaluated to False (-1 >= 0 is False).",
-      seed: 42,
-      timeMs: 11.2,
-      sha256: "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"
-    }
+            self.reserved += units`
   },
 
-  parser: {
-    id: "parser",
-    title: "Telemetry Payload Sanitization",
-    file: "examples/data_parser.py",
-    tag: "AST Function Contract",
-    code: `<span class="kw">from</span> __future__ <span class="kw">import</span> annotations
-<span class="kw">import</span> math
-<span class="kw">from</span> ayentra.contracts <span class="kw">import</span> domain, invariant
+  wallet_go: {
+    id: "wallet_go",
+    language: "go",
+    title: "Goroutine Wallet Race",
+    file: "examples/polyglot/wallet_race.go",
+    tag: "Go Static Preview",
+    whyMissed: "Why normal tests miss it: Single-threaded `go test` passes unless run under heavy `-race` contention; spawning an unguarded goroutine over float64 balance silently races.",
+    verdict: "STATIC_RISK_DETECTED",
+    engine: "Go Static Concurrency & Precision Adapter",
+    cases: 1,
+    schedules: 0,
+    timeMs: 14.2,
+    counterexample: "AYENTRA-GO-002 / AYENTRA-GO-003 at WithdrawAsync (line 13)",
+    trace: "Go static adapter detected:\n[AYENTRA-GO-002] Goroutine launched mutating w.balance without sync.Mutex.\n[AYENTRA-GO-003] float64 used for currency balance.\n[AYENTRA-GO-004] Division by count without zero guard.",
+    sandboxVerified: false,
+    sandboxLabel: "Static Diff Synthesized (Run go test -race in CI)",
+    plainBug: "Go goroutine mutates shared float64 wallet balance without sync.Mutex or division guard.",
+    businessRisk: "High risk: Data race panic and floating-point rounding drift in ledger transfers.",
+    mergeCmd: "ayentra apply-patch examples/polyglot/wallet_race.go",
+    verifiedDiff: `--- a/wallet_race.go
++++ b/wallet_race.go
+@@ -11,8 +11,13 @@
+ func (w *Wallet) WithdrawAsync(amount float64, count int) error {
++	if count == 0 {
++		return errors.New("division by zero")
++	}
+ 	if w.balance >= amount {
+-		go func() {
++		w.mu.Lock()
++		defer w.mu.Unlock()
++		w.balance -= amount
+-		}()
+ 	}`,
+    code: `<span class="kw">package</span> polyglot
 
-<span class="dec">@invariant</span>(
-    <span class="str">"all(len(k.strip()) > 0 for k in result.keys()) and all(math.isfinite(v) for v in result.values())"</span>,
-    description=<span class="str">"Parsed telemetry dictionary must contain non-empty metric keys and finite float values"</span>,
-)
-<span class="dec">@domain</span>(payload=<span class="str">"telemetry_kv"</span>)
-<span class="kw">def</span> <span class="fn">parse_telemetry_payload</span>(payload: <span class="kw">str</span>) -> <span class="kw">dict</span>[<span class="kw">str</span>, <span class="kw">float</span>]:
-    metrics: <span class="kw">dict</span>[<span class="kw">str</span>, <span class="kw">float</span>] = {}
-    <span class="kw">for</span> item <span class="kw">in</span> payload.split(<span class="str">","</span>):
-        <span class="kw">if</span> <span class="str">"="</span> <span class="kw">not</span> <span class="kw">in</span> item:
-            <span class="kw">continue</span>
-        key, raw_val = item.split(<span class="str">"="</span>, <span class="num">1</span>)
-        <span class="kw">try</span>:
-            metrics[key] = <span class="kw">float</span>(raw_val)
-        <span class="kw">except</span> ValueError:
-            <span class="kw">continue</span>
-    <span class="kw">return</span> metrics`,
+<span class="cmt">// ayentra:concurrency</span>
+<span class="cmt">// ayentra:invariant(w.balance >= 0)</span>
+<span class="kw">type</span> <span class="fn">Wallet</span> <span class="kw">struct</span> {
+    balance <span class="kw">float64</span>
+}
 
-    verifiedDiff: `--- a/examples/data_parser.py
-+++ b/examples/data_parser.py
-@@ -14,6 +14,9 @@
-         key, raw_val = item.split("=", 1)
-+        clean_key = key.strip()
-+        if not clean_key:
-+            continue
-         try:
--            metrics[key] = float(raw_val)
-+            parsed_num = float(raw_val)
-+            if math.isfinite(parsed_num):
-+                metrics[clean_key] = parsed_num`,
-
-    plainBug: "Method parse_telemetry_payload failed on input {\"payload\": \"cpu=nan\"}: non-finite float value corrupts telemetry metrics.",
-    businessRisk: "Telemetry pipeline corruption triggers invalid alerting and uncaught worker crashes.",
-    riskLabel: "High Risk",
-    riskType: "risk-high",
-    mergeCmd: "ayentra apply-patch examples/data_parser.py --yes",
-    prTitle: "Sanitize telemetry parsing against NaN float and whitespace keys",
-
-    violation: {
-      cases: 120,
-      schedules: 0,
-      method: "Property-Based Shrinking via Hypothesis",
-      counterexample: "payload = 'cpu=nan' (or whitespace key '   =42.0')",
-      trace: "Input: payload = 'cpu=nan'\nOutput: {'cpu': nan}\nViolation: all(math.isfinite(v) for v in result.values()) evaluated to False (math.isnan(nan) is True).",
-      seed: 42,
-      timeMs: 9.4,
-      sha256: "c51235b2e0439d5e3056093557e04f0524ea6beea56a059dffb0c7a5ee20cbe8"
+<span class="kw">func</span> (w *Wallet) <span class="fn">WithdrawAsync</span>(amount <span class="kw">float64</span>, count <span class="kw">int</span>) <span class="kw">error</span> {
+    <span class="kw">if</span> w.balance >= amount {
+        <span class="kw">go func</span>() {
+            w.balance -= amount <span class="cmt">// Unsynchronized write race</span>
+        }()
     }
+    rate := amount / float64(count)
+    <span class="kw">return nil</span>
+}`
   },
 
-  ledger: {
-    id: "ledger",
-    title: "Financial Ledger Solvency",
-    file: "services/ledger.py",
-    tag: "Financial Contract",
-    code: `<span class="kw">from</span> __future__ <span class="kw">import</span> annotations
-<span class="kw">from</span> dataclasses <span class="kw">import</span> dataclass
-<span class="kw">from</span> ayentra.contracts <span class="kw">import</span> invariant
+  lock_rust: {
+    id: "lock_rust",
+    language: "rust",
+    title: "Mutex Held Across Await",
+    file: "examples/polyglot/ledger_race.rs",
+    tag: "Rust Structural Adapter",
+    whyMissed: "Why normal tests miss it: Synchronous tests complete sequentially without polling another future, masking the fact that MutexGuard remains locked across .await.",
+    verdict: "STATIC_RISK_DETECTED",
+    engine: "Rust Structural Adapter (Async Lock & Underflow)",
+    cases: 1,
+    schedules: 0,
+    timeMs: 11.4,
+    counterexample: "AYENTRA-RS-001 at debit_async (.await while guard held)",
+    trace: "Rust structural adapter detected:\n[AYENTRA-RS-001] Synchronous lock guard acquired at L10 held across .await at L14.\n[AYENTRA-RS-003] .unwrap() on lock result risks lock poisoning panic.\n[AYENTRA-RS-005] Unchecked balance -= amount subtraction.",
+    sandboxVerified: false,
+    sandboxLabel: "Static Diff Synthesized (Verify with cargo test)",
+    plainBug: "Synchronous std::sync::MutexGuard held across .await stalls async runtime workers and risks integer underflow.",
+    businessRisk: "High risk: Async executor deadlock under concurrent load and lock poisoning.",
+    mergeCmd: "ayentra apply-patch examples/polyglot/ledger_race.rs",
+    verifiedDiff: `--- a/ledger_race.rs
++++ b/ledger_race.rs
+@@ -9,7 +9,8 @@
+ pub async fn debit_async(state: Arc<Mutex<Account>>, amount: u64) -> Result<u64, &'static str> {
+-    let mut guard = state.lock().unwrap();
+-    guard.balance -= amount;
++    let remaining = {
++        let mut guard = state.lock().map_err(|_| "lock poisoned")?;
++        guard.balance = guard.balance.checked_sub(amount).ok_or("insufficient balance")?;
++        guard.balance
++    };
+     tokio_yield_sim().await;
+-    Ok(guard.balance)
++    Ok(remaining)
+ }`,
+    code: `<span class="cmt">// ayentra:concurrency</span>
+<span class="cmt">// ayentra:invariant(account.balance >= 0)</span>
+<span class="kw">use</span> std::sync::{Arc, Mutex};
 
-<span class="dec">@invariant</span>(
-    <span class="str">"self.balance >= 0"</span>,
-    description=<span class="str">"Ledger solvency: account balance must remain non-negative"</span>,
-)
-<span class="dec">@dataclass</span>
-<span class="kw">class</span> <span class="fn">LedgerAccount</span>:
-    balance: <span class="kw">int</span> = <span class="num">100</span>
+<span class="kw">pub async fn</span> <span class="fn">debit_async</span>(state: Arc&lt;Mutex&lt;Account&gt;&gt;, amount: u64, div: u64) -> Result&lt;u64, &amp;<span class="str">'static str</span>&gt; {
+    <span class="kw">let mut</span> guard = state.lock().unwrap();
+    <span class="kw">let</span> ratio = amount / div;
+    guard.balance -= amount;
+    tokio_yield_sim().<span class="kw">await</span>; <span class="cmt">// Guard still locked across await</span>
+    Ok(guard.balance + ratio)
+}`
+  },
 
-    <span class="kw">def</span> <span class="fn">debit</span>(self, amount: <span class="kw">int</span>) -> <span class="kw">bool</span>:
-        <span class="cmt"># Missing guard: overdraft debit corrupts non-negative balance</span>
-        self.balance -= amount
-        <span class="kw">return</span> <span class="kw">True</span>`,
+  webhook_ts: {
+    id: "webhook_ts",
+    language: "typescript",
+    title: "Duplicate Webhook Delivery",
+    file: "examples/polyglot/webhook_idempotency.ts",
+    tag: "TypeScript + Node.js Dynamic",
+    whyMissed: "Why normal tests miss it: Payment sandbox tests deliver one event once. Retry storms deliver the same eventId concurrently, doubling balance updates.",
+    verdict: "VIOLATION_VERIFIED",
+    engine: "Node.js Repeated-Call & Promise.all Explorer",
+    cases: 46,
+    schedules: 2,
+    timeMs: 315.4,
+    counterexample: "handleWebhook('evt_dup_replay') x 2 -> balance=120 (> 100)",
+    trace: "Call 1: handleWebhook('evt_dup_replay') -> balance=60\nCall 2 (duplicate retry): handleWebhook('evt_dup_replay') -> balance=120\nInvariant (this.balance <= 100) FAILED.",
+    sandboxVerified: true,
+    sandboxLabel: "3-Gate Node.js Sandbox: PASS",
+    plainBug: "Webhook handler credits balance twice when the same eventId is retried concurrently or sequentially.",
+    businessRisk: "Critical risk: Duplicate financial credits on payment webhook retries.",
+    mergeCmd: "ayentra apply-patch examples/polyglot/webhook_idempotency.ts --yes",
+    verifiedDiff: `--- a/webhook_idempotency.ts
++++ b/webhook_idempotency.ts
+@@ -1,12 +1,22 @@
+ export class WebhookBillingProcessor {
++  private _lock: Promise<void> = Promise.resolve();
++  private processedEventsSet = new Set<string>();
+   public balance = 0;
+   public processedEvents = 0;
+ 
+   async handleWebhook(eventId: string): Promise<void> {
++    const prev = this._lock;
++    let release = () => {};
++    this._lock = new Promise<void>((r) => { release = r; });
++    await prev;
++    try {
++      if (this.processedEventsSet.has(eventId)) return;
++      this.processedEventsSet.add(eventId);
+       const bonus = 60;
+       await Promise.resolve();
+       this.balance += bonus;
+       this.processedEvents += 1;
++    } finally { release(); }
+   }
+ }`,
+    code: `<span class="cmt">// ayentra:invariant(this.balance <= 100 && this.processedEvents >= 0)</span>
+<span class="kw">export class</span> <span class="fn">WebhookBillingProcessor</span> {
+  <span class="kw">public</span> balance = <span class="num">0</span>;
+  <span class="kw">public</span> processedEvents = <span class="num">0</span>;
 
-    verifiedDiff: `--- a/services/ledger.py
-+++ b/services/ledger.py
-@@ -8,3 +8,7 @@
-     def debit(self, amount: int) -> bool:
-+        if amount <= 0 or amount > self.balance:
-+            raise ValueError("Insufficient balance or non-positive amount")
-         self.balance -= amount
-         return True`,
-
-    plainBug: "Method LedgerAccount.debit failed on input {\"amount\": 101}: invariant 'self.balance >= 0' did not hold.",
-    businessRisk: "Critical risk: Financial balance corruption or negative ledger drift (direct monetary loss).",
-    riskLabel: "Critical Risk",
-    riskType: "risk-critical",
-    mergeCmd: "ayentra apply-patch services/ledger.py --yes",
-    prTitle: "Guard ledger account balance against overdraft debit leak",
-
-    violation: {
-      cases: 120,
-      schedules: 0,
-      method: "Property-Based Shrinking via Hypothesis",
-      counterexample: "LedgerAccount(balance=100).debit(amount=101)",
-      trace: "Initial: balance=100\nCall: debit(amount=101)\nCalculation: balance = 100 - 101 = -1\nViolation: self.balance >= 0 evaluated to False (-1 >= 0 is False).",
-      seed: 42,
-      timeMs: 8.6,
-      sha256: "9b3c41fa7812e9b104928b50f78134ad8b2f91040523e129ad8b291a24e93012"
-    }
+  <span class="kw">async</span> <span class="fn">handleWebhook</span>(eventId: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; {
+    <span class="kw">const</span> bonus = <span class="num">60</span>;
+    <span class="kw">const</span> prev = <span class="kw">this</span>.balance;
+    <span class="kw">await</span> Promise.resolve();
+    <span class="kw">this</span>.balance = prev + bonus; <span class="cmt">// No eventId dedup check</span>
+    <span class="kw">this</span>.processedEvents += <span class="num">1</span>;
+  }
+}`
   }
 };
 
-let currentScenarioKey = "scheduler";
-window.currentScenarioId = "scheduler";
+const QUICKSTART_TABS = {
+  cli: {
+    title: "3-Step Local Setup (Python, TS/JS, Go, Rust, JVM, C++, C#, Ruby)",
+    raw: "pip install ayentra && ayentra scan src/ && ayentra check examples/polyglot/escrow_service.ts",
+    html: `<span class="syn-comment"># 1. Install offline core and inspect local toolchains</span>
+$ pip install ayentra &amp;&amp; ayentra languages
+
+<span class="syn-comment"># 2. Scan multi-language repository and discover candidate invariants</span>
+$ ayentra scan src/ --sarif ayentra.sarif
+
+<span class="syn-comment"># 3. Execute dynamic concurrency verification (Python &amp; TypeScript/Node.js)</span>
+$ ayentra check examples/polyglot/escrow_service.ts
+<span class="syn-str"># Status: VIOLATION_VERIFIED | Worker 1 &amp; 2 holdFunds("600") -&gt; available: -200</span>
+<span class="syn-comment"># GitHub Action: Somay-Saini/ayentra-ai@main</span>`
+  },
+  workflow: {
+    title: ".github/workflows/ayentra.yml",
+    raw: `name: Ayentra Verification Gate
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Somay-Saini/ayentra-ai@main
+        with:
+          target: src/
+          sarif-out: ayentra.sarif`,
+    html: `<span class="syn-key">name</span>: <span class="syn-str">Ayentra Verification Gate</span>
+<span class="syn-key">on</span>:
+  <span class="syn-key">pull_request</span>:
+    <span class="syn-key">branches</span>: [<span class="syn-str">main</span>]
+
+<span class="syn-key">jobs</span>:
+  <span class="syn-key">verify</span>:
+    <span class="syn-key">runs-on</span>: <span class="syn-str">ubuntu-latest</span>
+    <span class="syn-key">steps</span>:
+      - <span class="syn-key">uses</span>: <span class="syn-str">actions/checkout@v4</span>
+      - <span class="syn-key">uses</span>: <span class="syn-str">Somay-Saini/ayentra-ai@main</span>
+        <span class="syn-key">with</span>:
+          <span class="syn-key">target</span>: <span class="syn-str">src/</span>
+          <span class="syn-key">sarif-out</span>: <span class="syn-str">ayentra.sarif</span>`
+  },
+  toml: {
+    title: "ayentra.toml (Universal Repo Configuration)",
+    raw: `[tool.ayentra]
+target = "src/"
+seed = 42
+max_examples = 120
+baseline = "ayentra-baseline.json"
+sarif_output = "ayentra.sarif"
+check_concurrency = true`,
+    html: `<span class="syn-sec">[tool.ayentra]</span>
+<span class="syn-key">target</span> = <span class="syn-str">"src/"</span>
+<span class="syn-key">seed</span> = <span class="syn-num">42</span>
+<span class="syn-key">max_examples</span> = <span class="syn-num">120</span>
+<span class="syn-key">baseline</span> = <span class="syn-str">"ayentra-baseline.json"</span>
+<span class="syn-key">sarif_output</span> = <span class="syn-str">"ayentra.sarif"</span>
+<span class="syn-key">check_concurrency</span> = <span class="syn-bool">true</span>`
+  },
+  polyglot: {
+    title: "Terminal: ayentra scan examples/polyglot",
+    raw: "ayentra scan examples/polyglot --sarif polyglot.sarif",
+    html: `<span class="syn-comment"># Scan Go, TypeScript, Rust, Java, C++, C#, Ruby in one pass</span>
+$ ayentra scan examples/polyglot --sarif polyglot.sarif
+<span class="syn-str">escrow_service.ts      | TypeScript Static Preview   | 1 contract | 4 findings</span>
+<span class="syn-str">wallet_race.go         | Go Static Preview           | 1 contract | 5 findings</span>
+<span class="syn-str">ledger_race.rs         | Rust Structural Adapter     | 1 contract | 3 findings</span>
+<span class="syn-str">PaymentService.java    | JVM Structural Adapter      | 1 contract | 4 findings</span>
+<span class="syn-str">order_book.cpp         | C/C++ Structural Adapter    | 1 contract | 5 findings</span>`
+  }
+};
+
+const SBOM_TABS = {
+  airgapped: {
+    title: "requirements-security.txt (Zero-Trust Hash Pinning)",
+    raw: `ayentra --hash=sha256:<release-wheel-sha256> --hash=sha256:<release-sdist-sha256>\npip install --require-hashes -r requirements-security.txt`,
+    html: `<span class="syn-comment"># requirements-security.txt - Cryptographically Pinned Offline Installation</span>
+ayentra \
+  --hash=sha256:&lt;release-wheel-sha256&gt; \
+  --hash=sha256:&lt;release-sdist-sha256&gt;
+
+$ pip install --require-hashes -r requirements-security.txt
+<span class="syn-str"># Zero telemetry | Standard CycloneDX inventory | Somay-Saini/ayentra-ai</span>`
+  },
+  cyclonedx: {
+    title: "cyclonedx-bom-1.5.json (Standard Inventory)",
+    raw: `{"bomFormat":"CycloneDX","specVersion":"1.5","component":{"name":"ayentra","licenses":[{"license":{"id":"MIT"}}]}}`,
+    html: `{
+  <span class="syn-key">"$schema"</span>: <span class="syn-str">"http://cyclonedx.org/schema/bom-1.5.json"</span>,
+  <span class="syn-key">"bomFormat"</span>: <span class="syn-str">"CycloneDX"</span>,
+  <span class="syn-key">"specVersion"</span>: <span class="syn-str">"1.5"</span>,
+  <span class="syn-key">"metadata"</span>: { <span class="syn-key">"component"</span>: { <span class="syn-key">"name"</span>: <span class="syn-str">"ayentra"</span>, <span class="syn-key">"license"</span>: <span class="syn-str">"MIT"</span> } },
+  <span class="syn-key">"components"</span>: [ <span class="syn-str">"hypothesis"</span>, <span class="syn-str">"pytest"</span>, <span class="syn-str">"rich"</span>, <span class="syn-str">"sortedcontainers"</span> ]
+}`
+  },
+  deps: {
+    title: "Runtime Dependencies & Air-Gapped Execution Guarantees",
+    raw: "hypothesis>=6.0.0 | pytest>=7.0.0 | rich>=13.0.0 | Optional Node.js 22+ for TS/JS runtime",
+    html: `<span class="syn-str">Core Runtime: Pure Python (py3-none-any), 3 dependencies (hypothesis, pytest, rich)</span>
+<span class="syn-str">Polyglot Dynamic Add-on: Uses local Node.js runtime with stubbed fetch() (offline)</span>
+<span class="syn-str">Isolation: Zero outbound network calls in CLI check/scan/benchmark modes</span>`
+  }
+};
+
+const BENCHMARK_SCOPES = {
+  corpus30: `
+    <div class="cards-grid-four">
+      <div class="card-panel"><div class="metric-label">Total Corpus</div><div class="metric-value">30 Cases</div><div class="metric-sub">Across 8 language stacks</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-green);">Buggy Cases Caught</div><div class="metric-value" style="color: var(--accent-green);">23 / 23 (100%)</div><div class="metric-sub">Python, TS/JS, Go, Rust, JVM, C++, C#, Ruby</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-blue);">Clean Control FP Rate</div><div class="metric-value" style="color: var(--accent-blue);">0 / 5 (0.0%)</div><div class="metric-sub">Safe locked &amp; guarded controls pass</div></div>
+      <div class="card-panel"><div class="metric-label">Honest Unsupported Scope</div><div class="metric-value">2 Controls</div><div class="metric-sub">Labeled UNSUPPORTED in 3,820 ms total</div></div>
+    </div>
+    <div class="data-table-card">
+      <div class="data-table-header">
+        <strong>Scope 1 Sample Breakdown (Reproduce locally via <code>ayentra benchmark</code>)</strong>
+        <span class="status-pill pill-pass">Suite SHA-256: 5ad0a1bc5703...</span>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table" aria-label="Scope 1 30-case multi-language benchmark summary">
+          <thead><tr><th>ID</th><th>Stack</th><th>Scenario</th><th>Confidence Verdict</th><th class="center-col">Outcome</th><th class="num-col">Time</th></tr></thead>
+          <tbody>
+            <tr><td><code>PY-01</code></td><td>Python</td><td>Scheduler TOCTOU race</td><td><code>VIOLATION_VERIFIED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">488.5 ms</td></tr>
+            <tr><td><code>PY-07</code></td><td>Python</td><td>Locked wallet clean control</td><td><code>NO_VIOLATION_FOUND</code></td><td class="center-col"><span class="status-pill pill-info">PASS_CLEAN</span></td><td class="num-col">775.8 ms</td></tr>
+            <tr><td><code>PY-08</code></td><td>Python</td><td>External C-FFI socket control</td><td><code>UNSUPPORTED</code></td><td class="center-col"><span class="status-pill pill-warn">UNSUPPORTED</span></td><td class="num-col">&lt; 1 ms</td></tr>
+            <tr><td><code>TS-01</code></td><td>TypeScript</td><td>Async escrow double-spend across await</td><td><code>VIOLATION_VERIFIED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">286.3 ms</td></tr>
+            <tr><td><code>TS-02</code></td><td>TypeScript</td><td>Duplicate webhook balance amplification</td><td><code>VIOLATION_VERIFIED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">268.2 ms</td></tr>
+            <tr><td><code>TS-07</code></td><td>TypeScript</td><td>Promise-serialized safe escrow control</td><td><code>NO_VIOLATION_FOUND</code></td><td class="center-col"><span class="status-pill pill-info">PASS_CLEAN</span></td><td class="num-col">266.5 ms</td></tr>
+            <tr><td><code>GO-01/03</code></td><td>Go</td><td>Missing defer Unlock &amp; WaitGroup race</td><td><code>STATIC_RISK_DETECTED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">5.7 ms</td></tr>
+            <tr><td><code>RS-01/02</code></td><td>Rust</td><td>MutexGuard across .await &amp; sub underflow</td><td><code>STATIC_RISK_DETECTED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">6.2 ms</td></tr>
+            <tr><td><code>JVM/CPP/CS/RB</code></td><td>4 Stacks</td><td>SQL concat, strcpy, async void, coupon race</td><td><code>STATIC_RISK_DETECTED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">18.7 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>`,
+
+  dogfood7: `
+    <div class="cards-grid-four">
+      <div class="card-panel"><div class="metric-label">Architectures</div><div class="metric-value">7 Patterns</div><div class="metric-sub">Curated production scenarios</div></div>
+      <div class="card-panel"><div class="metric-label">Inputs Explored</div><div class="metric-value">173 Cases</div><div class="metric-sub">Property &amp; concurrency bounds</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-danger);">Bugs Found</div><div class="metric-value" style="color: var(--accent-danger);">7 / 7</div><div class="metric-sub">Shrunk to minimal triggers</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-green);">Sandbox Patches</div><div class="metric-value" style="color: var(--accent-green);">7 Verified</div><div class="metric-sub">Zero test suite regressions</div></div>
+    </div>
+    <div class="data-table-card">
+      <div class="data-table-header"><strong>Scope 2: 7 Curated Backend Architectures (<code>ayentra dogfood</code>)</strong><span class="status-pill pill-pass">ALL 7 VERIFIED</span></div>
+      <div class="table-scroll">
+        <table class="data-table" aria-label="7 dogfood backend patterns">
+          <thead><tr><th>Pattern</th><th>Domain</th><th>Bug Prevented</th><th class="center-col">Status</th></tr></thead>
+          <tbody>
+            <tr><td><code>customer_pilot</code></td><td>Payment Ledger</td><td>Negative balance drift in escrow transfer</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+            <tr><td><code>redis_token_bucket</code></td><td>Rate Limiter</td><td>Token underflow allows unbounded burst requests</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+            <tr><td><code>scheduler_race</code></td><td>Thread Scheduler</td><td>TOCTOU race under parallel barrier contention</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+            <tr><td><code>inventory_ledger</code></td><td>Order Inventory</td><td>Negative unit allocation inflates available stock</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+            <tr><td><code>celery_task_queue</code></td><td>Worker Pipeline</td><td>Unacknowledged retries corrupt active count</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+            <tr><td><code>requests_connection_pool</code></td><td>HTTP Pool</td><td>Socket counter underflow on timeout release</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+            <tr><td><code>data_parser</code></td><td>Telemetry Stream</td><td>NaN and infinity values bypass numeric parser</td><td class="center-col"><span class="pass-badge">VERIFIED</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>`,
+
+  latency15: `
+    <div class="cards-grid-four">
+      <div class="card-panel"><div class="metric-label">Gate 1: Bug Replay</div><div class="metric-value">27.94 ms</div><div class="metric-sub">Re-runs failing counterexample</div></div>
+      <div class="card-panel"><div class="metric-label">Gate 2: Edge Sweep</div><div class="metric-value">210.32 ms</div><div class="metric-sub">120+ generated cases checked</div></div>
+      <div class="card-panel"><div class="metric-label">Gate 3: Full Pytest</div><div class="metric-value">2,302.62 ms</div><div class="metric-sub">Clean existing suite execution</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-green);">Average Total</div><div class="metric-value" style="color: var(--accent-green);">2,734.07 ms</div><div class="metric-sub">15 / 15 Python repair targets pass</div></div>
+    </div>
+    <div class="data-table-card">
+      <div class="data-table-header"><strong>Scope 3: Sandbox Patch Verification Timing Breakdown (Python 3.14 Windows)</strong><span class="status-pill pill-info">8 Built-in AST Safety Guards</span></div>
+      <div class="table-scroll">
+        <table class="data-table" aria-label="Repair verification latency breakdown">
+          <thead><tr><th>Target</th><th>Guard Category</th><th class="num-col">Replay</th><th class="num-col">Sweep</th><th class="num-col">Full Test</th><th class="num-col">Total</th></tr></thead>
+          <tbody>
+            <tr><td><code>customer_pilot.py</code></td><td>Conservation Law</td><td class="num-col">8.7 ms</td><td class="num-col">275.6 ms</td><td class="num-col">2,488.9 ms</td><td class="num-col"><strong>3,522.0 ms</strong></td></tr>
+            <tr><td><code>scheduler_race.py</code></td><td>Thread Schedule Race</td><td class="num-col">211.3 ms</td><td class="num-col">1,124.1 ms</td><td class="num-col">2,492.7 ms</td><td class="num-col"><strong>4,355.2 ms</strong></td></tr>
+            <tr><td><code>financial_split.py</code></td><td>Decimal Quantize Guard</td><td class="num-col">21.2 ms</td><td class="num-col">78.3 ms</td><td class="num-col">2,290.8 ms</td><td class="num-col"><strong>2,518.9 ms</strong></td></tr>
+            <tr><td><code>mapping_reader.py</code></td><td>Dict Key Guard</td><td class="num-col">23.2 ms</td><td class="num-col">163.9 ms</td><td class="num-col">2,195.8 ms</td><td class="num-col"><strong>2,499.4 ms</strong></td></tr>
+            <tr><td><code>session_token_validator.py</code></td><td>UUID Check</td><td class="num-col">20.5 ms</td><td class="num-col">107.4 ms</td><td class="num-col">2,253.5 ms</td><td class="num-col"><strong>2,462.9 ms</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>`
+};
+
+const MODAL_CONTENT = {
+  privacy: {
+    title: "Privacy Policy",
+    body: `<h4>1. Offline-First Architecture</h4><p>Ayentra runs locally on developer workstations or inside your CI runner. Source files, ASTs, and bug counterexamples never leave your environment.</p><h4>2. Zero Telemetry</h4><p>No tracking beacons, analytics scripts, or telemetry pings exist in the CLI or this site.</p><h4>3. Inquiries</h4><p>Emails sent to <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a> are used only for direct correspondence and purged within 48 hours upon request.</p>`
+  },
+  terms: {
+    title: "Terms of Service",
+    body: `<h4>1. Open Core &amp; Paid CI</h4><p>Single-file local verification and polyglot static scans are free under open-source terms. Paid Team/Scale subscriptions govern shared multi-file CI gates and automated repair workflows.</p><h4>2. Non-Destructive Sandbox</h4><p>Suggested repairs execute inside temporary sandboxes first and never modify source files unless approved with explicit flags.</p>`
+  },
+  cookies: {
+    title: "Cookie & Local Storage Notice",
+    body: `<h4>Zero Tracking Cookies</h4><p>This site sets zero advertising or tracking cookies. Browser localStorage only remembers whether you dismissed the privacy banner.</p>`
+  },
+  pilot: {
+    title: "Ayentra Plans & Founding Partners",
+    body: `<h4>Pricing Across All Stacks</h4><p>Every plan supports all 8 language adapters with zero per-language surcharges.</p><p><strong>Developer (Free):</strong> Local CLI checks, <code>ayentra scan</code>, <code>ayentra languages</code>, and baselines.</p><p><strong>Team ($249/mo):</strong> 1,000 CI runs, SARIF 2.1.0, JUnit XML, and GitHub PR checks.</p><p><strong>Scale ($999/mo):</strong> 5,000 CI runs, concurrency race exploration, and 3-stage sandbox repair.</p><p><strong>Founding Partners / Enterprise ($2,500 to $5,000/mo):</strong> Custom runners and dedicated workflow onboarding via <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>`
+  }
+};
+
+let currentScenarioId = "double_spend_ts";
 let currentViewMode = "inspector";
-let isRunning = false;
+let currentQuickstartTab = "cli";
+let currentSbomTab = "airgapped";
 
 document.addEventListener("DOMContentLoaded", () => {
-  renderScenario(currentScenarioKey);
-  setupListeners();
+  setupEventDelegation();
   checkCookieConsent();
 });
 
 function formatCodeWithLineNumbers(codeHtml) {
-  const lines = codeHtml.split("\n");
-  return lines
-    .map((line, idx) => {
-      const lineNum = idx + 1;
-      return `<div class="code-line-row"><span class="line-num">${lineNum}</span><span class="line-code">${line || " "}</span></div>`;
-    })
+  return codeHtml
+    .split("\n")
+    .map((line, i) => `<div class="code-line-row"><span class="line-num">${i + 1}</span><span class="line-code">${line || " "}</span></div>`)
     .join("");
 }
 
-function switchDemoTarget(targetKey) {
-  const scenarioKey = (targetKey === "financial" || targetKey === "ledger") ? "ledger" : targetKey;
-  if (!scenarioKey || !SCENARIOS[scenarioKey]) return;
-
-  const tabs = document.querySelectorAll(".scenario-tab[data-scenario]");
-  tabs.forEach(t => {
-    if (t.getAttribute("data-scenario") === scenarioKey) {
-      t.classList.add("active");
-      t.setAttribute("aria-selected", "true");
-    } else {
-      t.classList.remove("active");
-      t.setAttribute("aria-selected", "false");
-    }
-  });
-
-  currentScenarioKey = scenarioKey;
-  window.currentScenarioId = scenarioKey;
-  renderScenario(currentScenarioKey);
-  if (currentViewMode === "prbot") {
-    renderPrBotStandalone(SCENARIOS[currentScenarioKey]);
-  }
-}
-
-function setupListeners() {
-  setupSbomPanel();
-  setupQuickstart();
-  setupCliTabs();
-
-  const tabs = document.querySelectorAll(".scenario-tab[data-scenario]");
-  tabs.forEach(tab => {
-    tab.addEventListener("click", () => {
-      const scenarioKey = tab.getAttribute("data-scenario");
-      if (scenarioKey) {
-        switchDemoTarget(scenarioKey);
-      }
-    });
-  });
-
-  const runBtn = document.getElementById("run-verification-btn");
-  if (runBtn) {
-    runBtn.addEventListener("click", () => {
-      if (!isRunning) {
-        runVerificationSimulation();
-      }
-    });
-  }
-
-  window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-      e.preventDefault();
-      const runBtn = document.getElementById("run-verification-btn");
-      if (runBtn && !isRunning) {
-        runVerificationSimulation();
-      }
-    }
-  });
-
-  const cliBadges = document.querySelectorAll(".cli-badge-group");
-  cliBadges.forEach(badge => {
-    badge.addEventListener("click", () => {
-      const cmd = badge.getAttribute("data-cmd") || "pip install ayentra";
-      copyToClipboard(cmd, "Command copied to clipboard");
-    });
-  });
-
-  const portalInput = document.getElementById("portal-license-input");
-  if (portalInput) {
-    portalInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        checkLicenseBalance();
-      }
-    });
-  }
-}
-
-function switchDemoView(mode) {
-  currentViewMode = mode;
-  const inspectorWorkspace = document.getElementById("workspace-inspector");
-  const prbotWorkspace = document.getElementById("workspace-prbot");
-  const tabInspector = document.getElementById("tab-view-inspector");
-  const tabPrbot = document.getElementById("tab-view-prbot");
-
-  if (mode === "inspector") {
-    if (inspectorWorkspace) inspectorWorkspace.style.display = "grid";
-    if (prbotWorkspace) prbotWorkspace.style.display = "none";
-    if (tabInspector) {
-      tabInspector.classList.add("active");
-      tabInspector.setAttribute("aria-selected", "true");
-    }
-    if (tabPrbot) {
-      tabPrbot.classList.remove("active");
-      tabPrbot.setAttribute("aria-selected", "false");
-    }
-  } else {
-    if (inspectorWorkspace) inspectorWorkspace.style.display = "none";
-    if (prbotWorkspace) prbotWorkspace.style.display = "block";
-    if (tabInspector) {
-      tabInspector.classList.remove("active");
-      tabInspector.setAttribute("aria-selected", "false");
-    }
-    if (tabPrbot) {
-      tabPrbot.classList.add("active");
-      tabPrbot.setAttribute("aria-selected", "true");
-    }
-    renderPrBotStandalone(SCENARIOS[currentScenarioKey]);
-  }
-}
-
 function escapeHtml(str) {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function renderDiffLines(diffText) {
-  const lines = diffText.split("\n");
-  return lines.map(line => {
-    const escaped = escapeHtml(line);
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      return `<span class="diff-line diff-add">${escaped}</span>`;
-    }
-    if (line.startsWith("-") && !line.startsWith("---")) {
-      return `<span class="diff-line diff-del">${escaped}</span>`;
-    }
-    if (line.startsWith("@@")) {
-      return `<span class="diff-line diff-hunk">${escaped}</span>`;
-    }
-    return `<span class="diff-line">${escaped}</span>`;
+  return diffText.split("\n").map((line) => {
+    const esc = escapeHtml(line);
+    if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-line diff-add">${esc}</span>`;
+    if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-line diff-del">${esc}</span>`;
+    if (line.startsWith("@@")) return `<span class="diff-line diff-hunk">${esc}</span>`;
+    return `<span class="diff-line">${esc}</span>`;
   }).join("");
 }
 
-function buildPrBotCardHtml(data) {
-  return `
-    <div class="pr-bot-card" id="pr-bot-card-${data.id}">
-      <div class="pr-bot-header">
-        <div class="pr-bot-author">
-          <div class="pr-bot-avatar">A</div>
-          <span>ayentra-bot</span>
-          <span class="pr-bot-badge">bot</span>
-          <span style="font-size: 12px; color: var(--text-secondary); font-weight: 500;">commented on PR #142</span>
-        </div>
-        <span class="status-pill pill-pass" id="pr-status-pill-${data.id}">Verified Fix Ready</span>
-      </div>
-      <div class="pr-bot-body">
-        <div class="pr-bot-risk-badge ${data.riskType}">
-          ${data.riskLabel}: ${data.businessRisk}
-        </div>
-
-        <div style="margin-bottom: 10px;">
-          <div style="font-weight: 700; margin-bottom: 4px; color: var(--text-primary);">Plain-English Bug Caught:</div>
-          <div style="color: var(--text-secondary); line-height: 1.5;">${data.plainBug}</div>
-        </div>
-
-        <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px; background: var(--bg-surface); padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-default);">
-          <strong>Minimal Counterexample:</strong> <code>${data.violation.counterexample}</code>
-        </div>
-
-        <div class="pr-diff-container">
-          <div class="pr-diff-header">
-            <span>Unified Patch Diff (Before vs After)</span>
-            <span>${data.file}</span>
-          </div>
-          <div class="pr-diff-content">
-            ${renderDiffLines(data.verifiedDiff)}
-          </div>
-        </div>
-
-        <div style="margin-top: 10px; font-size: 12px; color: var(--text-secondary); display: flex; gap: 14px; flex-wrap: wrap;">
-          <span><span class="check-icon">✓</span> Replay: PASS</span>
-          <span><span class="check-icon">✓</span> Sweep: 120 cases PASS</span>
-          <span><span class="check-icon">✓</span> Pytest Suite: PASS</span>
-        </div>
-
-        <div class="pr-action-row">
-          <div class="cmd-snippet-box">
-            <code>$ ${data.mergeCmd}</code>
-            <button type="button" class="btn-secondary" onclick="copyToClipboard('${data.mergeCmd}', 'Merge command copied')" style="padding: 4px 10px; font-size: 12px;">
-              Copy Command
-            </button>
-          </div>
-          <button type="button" class="btn-primary" id="pr-merge-btn-${data.id}" onclick="applyPatchInPrBot('${data.id}')">
-            1-Click Sandbox Merge
-          </button>
-        </div>
-        <div id="pr-merge-result-${data.id}" style="display: none; margin-top: 10px;">
-          <span class="status-pill pill-pass">✓ 1-Click Merge Applied: 0 regressions, all 120 invariant cases passing</span>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderScenario(key) {
-  const data = SCENARIOS[key];
+function renderScenario(id) {
+  const data = SCENARIOS[id];
   if (!data) return;
+  currentScenarioId = id;
 
-  const fileTitle = document.getElementById("pane-file-name");
-  const codeContent = document.getElementById("code-content");
-  const inspectorBody = document.getElementById("inspector-body");
-  const paneTag = document.getElementById("pane-tag");
+  document.querySelectorAll(".scenario-tab[data-scenario]").forEach((btn) => {
+    const active = btn.getAttribute("data-scenario") === id;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
 
-  if (fileTitle) fileTitle.textContent = data.file;
-  if (paneTag) paneTag.textContent = data.tag;
-  if (codeContent) codeContent.innerHTML = formatCodeWithLineNumbers(data.code);
+  const fileEl = document.getElementById("pane-file-name");
+  const tagEl = document.getElementById("pane-tag");
+  const missedEl = document.getElementById("why-missed-bar");
+  const codeEl = document.getElementById("code-content");
+  const inspectorEl = document.getElementById("inspector-body");
 
-  if (inspectorBody) {
-    inspectorBody.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-state-icon">🔍</div>
-        <div class="empty-state-title">Ready to Test</div>
-        <div class="empty-state-text">
-          Target loaded: <code>${data.file}</code>.<br>
-          Click <strong>Run Check</strong> or press <kbd class="kbd-badge">Ctrl+Enter</kbd> to find edge-case inputs and test a safe fix.
-        </div>
-      </div>
-    `;
+  if (fileEl) fileEl.textContent = data.file;
+  if (tagEl) tagEl.textContent = data.tag;
+  if (missedEl) missedEl.innerHTML = `<strong>Why normal tests miss it:</strong> ${escapeHtml(data.whyMissed.replace(/^Why normal tests miss it:\s*/, ""))}`;
+  if (codeEl) codeEl.innerHTML = formatCodeWithLineNumbers(data.code);
+
+  if (inspectorEl) {
+    renderVerificationResult(data, false);
   }
-
   if (currentViewMode === "prbot") {
-    renderPrBotStandalone(data);
+    renderPrBotCard(data);
   }
 }
 
-function renderPrBotStandalone(data) {
-  const standalone = document.getElementById("pr-bot-standalone-card");
-  const prTitle = document.getElementById("pr-sim-title");
-  if (prTitle) {
-    prTitle.textContent = `PR #142: ${data.prTitle}`;
-  }
-  if (standalone) {
-    standalone.innerHTML = buildPrBotCardHtml(data);
-  }
-}
+function renderVerificationResult(data, animateToast) {
+  const inspectorEl = document.getElementById("inspector-body");
+  if (!inspectorEl) return;
 
-function runVerificationSimulation() {
-  const data = SCENARIOS[currentScenarioKey];
-  const runBtn = document.getElementById("run-verification-btn");
-  const inspectorBody = document.getElementById("inspector-body");
+  const verdictClass = data.verdict === "VIOLATION_VERIFIED" ? "pill-fail" : "pill-warn";
+  const sandboxHtml = data.sandboxVerified
+    ? `<ul class="sandbox-check-list">
+         <li class="sandbox-check-item"><span>Counterexample Replay</span><strong style="color: var(--accent-green);">PASS</strong></li>
+         <li class="sandbox-check-item"><span>Adversarial Property Sweep</span><strong style="color: var(--accent-green);">PASS</strong></li>
+         <li class="sandbox-check-item"><span>Static Rescan &amp; Regression Suite</span><strong style="color: var(--accent-green);">PASS</strong></li>
+       </ul>`
+    : `<p style="font-size: 13px; color: var(--text-secondary); margin-top: 6px;">${escapeHtml(data.sandboxLabel)}. Diff synthesized for developer review.</p>`;
 
-  if (!data || !runBtn) return;
-
-  isRunning = true;
-  runBtn.classList.add("loading");
-  runBtn.innerHTML = `<span>Checking Edge Cases...</span>`;
-
-  if (inspectorBody && currentViewMode === "inspector") {
-    inspectorBody.innerHTML = `
-      <div class="step-card">
-        <div class="step-header">
-          <span class="step-title">1. Generating Edge-Case Inputs</span>
-          <span class="status-pill pill-info">In Progress</span>
-        </div>
-        <div style="font-size: 13px; color: var(--text-secondary);">
-          Checking code rules against ${data.violation.cases} generated cases...
-        </div>
-      </div>
-    `;
-  }
-
-  setTimeout(() => {
-    if (inspectorBody && currentViewMode === "inspector") {
-      inspectorBody.innerHTML = `
-        <div class="step-card">
-          <div class="step-header">
-            <span class="step-title">1. Edge Case Found & Shrunk</span>
-            <span class="status-pill pill-fail">Bug Caught</span>
-          </div>
-          <div class="step-meta-row">
-            <div class="meta-item">
-              <span class="meta-label">Testing Method</span>
-              <span class="meta-value">${data.violation.method}</span>
-            </div>
-            <div class="meta-item">
-              <span class="meta-label">Cases Tested</span>
-              <span class="meta-value">${data.violation.cases} cases (Seed: ${data.violation.seed})</span>
-            </div>
-          </div>
-          <div class="counterexample-box">
-            <div class="counterexample-title">Minimal 2-Line Reproduction</div>
-            <div style="font-weight: 700; margin-bottom: 4px;">${data.violation.counterexample}</div>
-            <div style="font-size: 12px; color: var(--accent-danger); white-space: pre-wrap;">${data.violation.trace}</div>
-          </div>
-        </div>
-
-        <div class="step-card">
-          <div class="step-header">
-            <span class="step-title">2. Sandbox Patch Testing</span>
-            <span class="status-pill pill-info">Testing Fix</span>
-          </div>
-          <div style="font-size: 13px; color: var(--text-secondary);">
-            Replaying the reproduction inside a temporary isolated sandbox...
-          </div>
-        </div>
-      `;
-    }
-
-    setTimeout(() => {
-      renderCompletedVerification(data);
-      if (currentViewMode === "prbot") {
-        renderPrBotStandalone(data);
-      }
-      isRunning = false;
-      runBtn.classList.remove("loading");
-      runBtn.innerHTML = `<span>&#9654; Run Check</span>`;
-      showToast("Check completed. Patch safely verified in sandbox.");
-    }, 550);
-  }, 400);
-}
-
-function renderCompletedVerification(data) {
-  const inspectorBody = document.getElementById("inspector-body");
-  if (!inspectorBody) return;
-
-  inspectorBody.innerHTML = `
+  inspectorEl.innerHTML = `
     <div class="step-card">
       <div class="step-header">
-        <span class="step-title">1. Edge Case Found</span>
-        <span class="status-pill pill-fail">Rule Broken</span>
+        <span class="step-title">1. Confidence Verdict &amp; Trace</span>
+        <span class="status-pill ${verdictClass}">${escapeHtml(data.verdict)}</span>
       </div>
-      <div class="step-meta-row">
-        <div class="meta-item">
-          <span class="meta-label">Testing Method</span>
-          <span class="meta-value">${data.violation.method}</span>
-        </div>
-        <div class="meta-item">
-          <span class="meta-label">Evaluated Inputs</span>
-          <span class="meta-value">${data.violation.cases} cases tested</span>
-        </div>
-      </div>
+      <div style="font-size: 13px; color: var(--text-secondary);">Engine: <strong>${escapeHtml(data.engine)}</strong> | Evaluated: ${data.cases} cases</div>
       <div class="counterexample-box">
-        <div class="counterexample-title">Minimal 2-Line Reproduction</div>
-        <div style="font-weight: 700;">${data.violation.counterexample}</div>
+        <div style="font-weight: 700; margin-bottom: 4px;">${escapeHtml(data.counterexample)}</div>
+        <div style="white-space: pre-wrap;">${escapeHtml(data.trace)}</div>
       </div>
     </div>
 
     <div class="sandbox-card">
       <div class="step-header">
-        <span class="step-title">2. 3-Step Sandbox Verification</span>
-        <span class="status-pill pill-pass">Verified Safe</span>
+        <span class="step-title">2. Candidate Repair &amp; Sandbox</span>
+        <span class="status-pill ${data.sandboxVerified ? "pill-pass" : "pill-info"}">${data.sandboxVerified ? "Verified Fix" : "Static Diff"}</span>
       </div>
-      <div style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">
-        Generated patch tested inside a temporary sandbox directory without modifying your files:
+      ${sandboxHtml}
+      <div class="pr-diff-container">
+        <div class="pr-diff-header"><span>Unified Patch Diff</span><span>${escapeHtml(data.file)}</span></div>
+        <div class="pr-diff-content">${renderDiffLines(data.verifiedDiff)}</div>
       </div>
-      <ul class="sandbox-check-list">
-        <li class="sandbox-check-item">
-          <span class="check-label"><span class="check-icon">✓</span> Step 1: Bug Reproduction Replay</span>
-          <span class="check-status">PASS</span>
-        </li>
-        <li class="sandbox-check-item">
-          <span class="check-label"><span class="check-icon">✓</span> Step 2: 120 Random Edge Cases</span>
-          <span class="check-status">PASS</span>
-        </li>
-        <li class="sandbox-check-item">
-          <span class="check-label"><span class="check-icon">✓</span> Step 3: Full Pytest Suite</span>
-          <span class="check-status">PASS</span>
-        </li>
-      </ul>
-
-      <div style="margin-top: 12px; display: flex; gap: 8px;">
-        <button type="button" class="btn-secondary" onclick="copyVerifiedDiff('${data.id}')">
-          Copy Unified Diff
-        </button>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn-secondary btn-sm" data-action="copy-diff">Copy Unified Diff</button>
+        <button type="button" class="btn-secondary btn-sm" data-action="download-receipt">Export JSON Receipt</button>
       </div>
-    </div>
-
-    <div style="margin-top: 4px;">
-      <div style="font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px;">
-        GitHub PR Review Bot Simulation
-      </div>
-      ${buildPrBotCardHtml(data)}
     </div>
 
     <div class="receipt-card">
       <div class="receipt-title-row">
-        <span class="receipt-tag">Check Execution Summary</span>
-        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-          <button type="button" class="receipt-copy-link" onclick="downloadSarif('${data.id}')">Download SARIF</button>
-          <button type="button" class="receipt-copy-link" onclick="copyCiSummary('${data.id}')">Copy CI Summary</button>
-          <button type="button" class="receipt-copy-link" onclick="downloadReceipt('${data.id}')">Export JSON</button>
+        <span style="color: var(--code-str); font-weight: 700;">ayentra-universal-receipt-v1</span>
+        <span class="receipt-val">${data.timeMs} ms</span>
+      </div>
+      <div class="receipt-kv"><span class="receipt-key">Language:</span><span class="receipt-val">${escapeHtml(data.language)}</span></div>
+      <div class="receipt-kv"><span class="receipt-key">Status:</span><span class="receipt-pass-val">${escapeHtml(data.sandboxLabel)}</span></div>
+    </div>
+  `;
+
+  if (animateToast) {
+    showToast(`Completed verification on ${data.file}`);
+  }
+}
+
+function renderPrBotCard(data) {
+  const wrap = document.getElementById("pr-bot-standalone-card");
+  if (!wrap) return;
+  wrap.innerHTML = `
+    <div class="pr-bot-card">
+      <div class="pr-bot-header">
+        <strong>ayentra-bot [Simulated Preview] commented on ${escapeHtml(data.file)}</strong>
+        <span class="status-pill pill-fail">${escapeHtml(data.verdict)}</span>
+      </div>
+      <div style="padding: 16px;">
+        <p style="font-size: 14px; color: var(--text-primary); margin-bottom: 8px;"><strong>Bug:</strong> ${escapeHtml(data.plainBug)}</p>
+        <p style="font-size: 13.5px; color: var(--accent-danger); margin-bottom: 12px;"><strong>Risk:</strong> ${escapeHtml(data.businessRisk)}</p>
+        <div class="pr-diff-container">
+          <div class="pr-diff-header"><span>Candidate Fix Diff</span><span>${escapeHtml(data.file)}</span></div>
+          <div class="pr-diff-content">${renderDiffLines(data.verifiedDiff)}</div>
         </div>
-      </div>
-      <div class="receipt-kv">
-        <span class="receipt-key">Target:</span>
-        <span class="receipt-val">${data.file}</span>
-      </div>
-      <div class="receipt-kv">
-        <span class="receipt-key">Source SHA-256:</span>
-        <span class="receipt-val">${data.violation.sha256.substring(0, 16)}...</span>
-      </div>
-      <div class="receipt-kv">
-        <span class="receipt-key">Seed:</span>
-        <span class="receipt-val">${data.violation.seed}</span>
-      </div>
-      <div class="receipt-kv">
-        <span class="receipt-key">Measured Time:</span>
-        <span class="receipt-val">${data.violation.timeMs} ms</span>
-      </div>
-      <div class="receipt-kv">
-        <span class="receipt-key">Gate Status:</span>
-        <span class="receipt-val" style="color: #7EE787; font-weight: 700;">PASSED (Sandbox Verified)</span>
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+          <code>$ ${escapeHtml(data.mergeCmd)}</code>
+          <button type="button" class="btn-primary btn-sm" data-action="copy-merge-cmd">Copy Apply Command</button>
+        </div>
       </div>
     </div>
   `;
 }
 
-function applyPatchInPrBot(scenarioId) {
-  const data = SCENARIOS[scenarioId];
-  if (!data) return;
+function renderBenchmarkScope(scopeKey) {
+  const container = document.getElementById("benchmark-container");
+  if (!container || !BENCHMARK_SCOPES[scopeKey]) return;
+  container.innerHTML = BENCHMARK_SCOPES[scopeKey];
+  document.querySelectorAll(".scope-tab[data-bench-scope]").forEach((btn) => {
+    const active = btn.getAttribute("data-bench-scope") === scopeKey;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+}
 
-  const btn = document.getElementById(`pr-merge-btn-${scenarioId}`);
-  const statusPill = document.getElementById(`pr-status-pill-${scenarioId}`);
-  const resultDiv = document.getElementById(`pr-merge-result-${scenarioId}`);
-  const simStatePill = document.getElementById("pr-sim-state-pill");
+function switchQuickstartTab(key) {
+  const item = QUICKSTART_TABS[key];
+  if (!item) return;
+  currentQuickstartTab = key;
+  document.querySelectorAll(".quickstart-tab[data-quickstart-tab]").forEach((btn) => {
+    const active = btn.getAttribute("data-quickstart-tab") === key;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  const titleEl = document.getElementById("quickstart-title");
+  const codeEl = document.getElementById("quickstart-code-body");
+  if (titleEl) titleEl.textContent = item.title;
+  if (codeEl) codeEl.innerHTML = item.html;
+}
 
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Merging & Verifying...";
+function switchSbomTab(key) {
+  const item = SBOM_TABS[key];
+  if (!item) return;
+  currentSbomTab = key;
+  document.querySelectorAll(".quickstart-tab[data-sbom-tab]").forEach((btn) => {
+    const active = btn.getAttribute("data-sbom-tab") === key;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  const titleEl = document.getElementById("sbom-title");
+  const codeEl = document.getElementById("sbom-code-body");
+  if (titleEl) titleEl.textContent = item.title;
+  if (codeEl) codeEl.innerHTML = item.html;
+}
+
+function switchViewMode(mode) {
+  currentViewMode = mode;
+  const insp = document.getElementById("workspace-inspector");
+  const pr = document.getElementById("workspace-prbot");
+  const tInsp = document.getElementById("tab-view-inspector");
+  const tPr = document.getElementById("tab-view-prbot");
+  if (mode === "prbot") {
+    if (insp) insp.style.display = "none";
+    if (pr) pr.style.display = "block";
+    if (tInsp) { tInsp.classList.remove("active"); tInsp.setAttribute("aria-selected", "false"); }
+    if (tPr) { tPr.classList.add("active"); tPr.setAttribute("aria-selected", "true"); }
+    renderPrBotCard(SCENARIOS[currentScenarioId]);
+  } else {
+    if (insp) insp.style.display = "grid";
+    if (pr) pr.style.display = "none";
+    if (tInsp) { tInsp.classList.add("active"); tInsp.setAttribute("aria-selected", "true"); }
+    if (tPr) { tPr.classList.remove("active"); tPr.setAttribute("aria-selected", "false"); }
   }
-
-  setTimeout(() => {
-    if (btn) {
-      btn.textContent = "Patch Merged";
-    }
-    if (statusPill) {
-      statusPill.textContent = "Merged & Verified";
-      statusPill.className = "status-pill pill-pass";
-    }
-    if (simStatePill) {
-      simStatePill.textContent = "Merged";
-    }
-    if (resultDiv) {
-      resultDiv.style.display = "block";
-    }
-    showToast("Sandbox fix applied without regressions. 100% test pass rate.");
-  }, 400);
 }
 
-function copyVerifiedDiff(scenarioId) {
-  const data = SCENARIOS[scenarioId];
-  if (data) {
-    copyToClipboard(data.verifiedDiff, "Candidate patch diff copied to clipboard");
-  }
-}
-
-function generateSarifForScenario(data) {
-  return {
-    "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
-    "version": "2.1.0",
-    "runs": [
-      {
-        "tool": {
-          "driver": {
-            "name": "Ayentra",
-            "version": "1.0.0",
-            "informationUri": "https://github.com/Somay-Saini/ayentra-ai",
-            "rules": [
-              {
-                "id": "AYENTRA001",
-                "name": "InvariantViolation",
-                "shortDescription": {
-                  "text": "Explicit behavioral invariant violated under property-based testing"
-                },
-                "fullDescription": {
-                  "text": "An explicit behavioral contract or domain invariant failed verification under deterministic shrinking."
-                },
-                "defaultConfiguration": {
-                  "level": "error"
-                },
-                "help": {
-                  "text": "Inspect the counterexample and repair candidate generated by Ayentra. Run '" + data.mergeCmd + "' to apply the verified patch.",
-                  "markdown": "Inspect the counterexample and repair candidate generated by Ayentra. Run `" + data.mergeCmd + "` to apply the verified patch."
-                },
-                "properties": {
-                  "tags": ["correctness", "security", "invariants"],
-                  "precision": "very-high"
-                }
-              }
-            ]
-          }
-        },
-        "results": [
-          {
-            "ruleId": "AYENTRA001",
-            "ruleIndex": 0,
-            "level": "error",
-            "message": {
-              "text": "Invariant violation in " + data.title + ": " + data.plainBug + " Risk: " + data.businessRisk
-            },
-            "locations": [
-              {
-                "physicalLocation": {
-                  "artifactLocation": {
-                    "uri": data.file,
-                    "uriBaseId": "%SRCROOT%"
-                  },
-                  "region": {
-                    "startLine": 18,
-                    "startColumn": 1
-                  }
-                }
-              }
-            ],
-            "properties": {
-              "failing_target": data.title,
-              "counterexample": data.violation.counterexample,
-              "seed": data.violation.seed
-            },
-            "fixes": [
-              {
-                "description": {
-                  "text": "Apply verified fix for " + data.title
-                },
-                "artifactChanges": [
-                  {
-                    "artifactLocation": {
-                      "uri": data.file,
-                      "uriBaseId": "%SRCROOT%"
-                    },
-                    "replacements": []
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  };
-}
-
-function generateCiSummaryForScenario(data) {
-  return [
-    "### Ayentra Verification Gate: FAIL (1 violation in `" + data.file + "`)",
-    "",
-    "#### Finding 1: `" + data.title + "`",
-    "- **Bug Caught:** " + data.plainBug,
-    "- **Business Risk:** " + data.businessRisk,
-    "- **1-Click Verified Fix:** Run `" + data.mergeCmd + "`",
-    "",
-    "```diff",
-    data.verifiedDiff.trim(),
-    "```",
-    ""
-  ].join("\n");
-}
-
-function downloadSarif(scenarioId) {
-  const data = SCENARIOS[scenarioId] || SCENARIOS[window.currentScenarioId] || SCENARIOS.scheduler;
-  const sarifDoc = generateSarifForScenario(data);
-  const blob = new Blob([JSON.stringify(sarifDoc, null, 2)], { type: "application/json" });
+function downloadJsonBlob(filename, obj, notice) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "ayentra-report.sarif";
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  showToast("SARIF 2.1.0 report downloaded");
+  showToast(notice);
 }
 
-function copyCiSummary(scenarioId) {
-  const data = SCENARIOS[scenarioId] || SCENARIOS[window.currentScenarioId] || SCENARIOS.scheduler;
-  const summaryText = generateCiSummaryForScenario(data);
-  copyToClipboard(summaryText, "GitHub Actions CI summary copied to clipboard");
-}
-
-function downloadReceipt(scenarioId) {
-  const data = SCENARIOS[scenarioId];
-  if (!data) return;
-
-  const receiptObj = {
-    schema_version: "ayentra-receipt-v1",
-    target: data.file,
-    source_sha256: data.violation.sha256,
-    seed: data.violation.seed,
-    cases_evaluated: data.violation.cases,
-    method: data.violation.method,
-    violation_counterexample: data.violation.counterexample,
-    sandbox_verification: {
-      counterexample_replay: "PASS",
-      invariant_sweep: "PASS",
-      pytest_regression: "PASS"
-    },
-    status: "VERIFIED_CANDIDATE_FIX",
-    measured_time_ms: data.violation.timeMs,
-    timestamp: new Date().toISOString()
-  };
-
-  const blob = new Blob([JSON.stringify(receiptObj, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `ayentra-receipt-${scenarioId}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast("Downloaded execution receipt JSON");
-}
-
-function copyToClipboard(text, message) {
-  navigator.clipboard.writeText(text).then(() => {
-    showToast(message || "Copied to clipboard");
-  }).catch(() => {
-    showToast("Copied to clipboard");
-  });
-}
-
-function showToast(msg) {
-  let toast = document.getElementById("site-toast");
-  if (!toast) {
-    toast = document.createElement("div");
-    toast.id = "site-toast";
-    toast.className = "toast-notice";
-    document.body.appendChild(toast);
-  }
-  toast.textContent = msg;
-  toast.classList.add("show");
-  setTimeout(() => {
-    toast.classList.remove("show");
-  }, 2400);
-}
-
-window.copyVerifiedDiff = copyVerifiedDiff;
-window.downloadReceipt = downloadReceipt;
-window.downloadSarif = downloadSarif;
-window.copyCiSummary = copyCiSummary;
-window.copyToClipboard = copyToClipboard;
-window.switchDemoView = switchDemoView;
-window.applyPatchInPrBot = applyPatchInPrBot;
-window.runVerificationSimulation = runVerificationSimulation;
-window.switchDemoTarget = switchDemoTarget;
-
-// --- Quickstart, CLI, and SBOM Snippets & Tab Switching ---
-const QUICKSTART_SNIPPETS = {
-  sbom_req: `# Ayentra Cryptographically Pinned Distribution
-ayentra \\
-    --hash=sha256:<release-wheel-sha256> \\
-    --hash=sha256:<release-sdist-sha256>
-`,
-  sbom_cmd: `pip install --require-hashes -r requirements-security.txt`,
-  sbom_wheel_cmd: `sha256sum -c ayentra-release.sha256 && pip install dist/ayentra-*.whl --no-index --find-links=dist/`,
-  sbom_cyclonedx_json: `{
-  "$schema": "http://cyclonedx.org/schema/bom-1.5.json",
-  "bomFormat": "CycloneDX",
-  "specVersion": "1.5",
-  "serialNumber": "urn:uuid:6d538e14-2c67-4a0b-9877-3e58a2d10b74",
-  "version": 1,
-  "metadata": {
-    "timestamp": "2026-11-16T09:30:00Z",
-    "component": {
-      "bom-ref": "pkg:pypi/ayentra",
-      "type": "application",
-      "name": "ayentra",
-      "licenses": [{"license": {"id": "MIT"}}]
-    }
-  },
-  "components": [
-    {"name": "hypothesis", "version": "6.170.14", "scope": "required", "licenses": [{"license": {"id": "MPL-2.0"}}]},
-    {"name": "rich", "version": "15.0.0", "scope": "required", "licenses": [{"license": {"id": "MIT"}}]},
-    {"name": "pytest", "version": "9.0.3", "scope": "required", "licenses": [{"license": {"id": "MIT"}}]},
-    {"name": "sortedcontainers", "version": "2.4.0", "scope": "required", "licenses": [{"license": {"id": "Apache-2.0"}}]}
-  ]
-}`,
-  supply_chain_req: `# Ayentra Cryptographically Pinned Distribution
-ayentra \\
-    --hash=sha256:<release-wheel-sha256> \\
-    --hash=sha256:<release-sdist-sha256>
-`,
-  supply_chain_cmd: `pip install --require-hashes -r requirements-security.txt`,
-  workflow: `name: Invariant Verification Gate
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-
-jobs:
-  verify:
-    name: Run Invariant Verification
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Runtime Environment
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Ayentra Invariant Gate
-        uses: Somay-Saini/ayentra-ai@main
-        with:
-          target: src/
-          sarif-out: ayentra.sarif
-          baseline: ayentra-baseline.json
-          junit-out: ayentra-junit.xml
-
-      - name: Upload SARIF Report
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: ayentra.sarif
-`,
-  toml: `[tool.ayentra]
-target = "src/"
-seed = 42
-max_examples = 120
-baseline = "ayentra-baseline.json"
-junit = "ayentra-junit.xml"
-sarif_output = "ayentra.sarif"
-check_concurrency = true
-sandbox_timeout = 30
-fail_on_violation = true
-deterministic_receipt = true
-`,
-  cli: `pip install ayentra && pytest --ayentra && ayentra check src/ --baseline ayentra-baseline.json --emit-tests tests/ --ci`
-};
-
-function setupQuickstart() {
-  const tabs = document.querySelectorAll(".quickstart-tab[data-quickstart-tab]");
-  const panels = {
-    workflow: document.getElementById("quickstart-panel-workflow"),
-    toml: document.getElementById("quickstart-panel-toml"),
-    cli: document.getElementById("quickstart-panel-cli")
-  };
-
-  tabs.forEach(tab => {
-    tab.addEventListener("click", () => {
-      const tabKey = tab.getAttribute("data-quickstart-tab");
-      tabs.forEach(t => {
-        t.classList.remove("active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("active");
-      tab.setAttribute("aria-selected", "true");
-
-      Object.entries(panels).forEach(([k, panel]) => {
-        if (!panel) return;
-        panel.style.display = (k === tabKey) ? "flex" : "none";
-      });
-    });
-  });
-
-  const copyBtns = document.querySelectorAll(".quickstart-copy-btn");
-  copyBtns.forEach(btn => {
-    btn.addEventListener("click", () => {
-      const targetKey = btn.getAttribute("data-copy-target");
-      const snippet = QUICKSTART_SNIPPETS[targetKey];
-      if (!snippet) return;
-
-      copyToClipboard(snippet, "Copied to clipboard");
-
-      const origText = btn.innerHTML;
-      btn.classList.add("copied");
-      btn.innerHTML = `<span>Copied!</span>`;
-      setTimeout(() => {
-        btn.classList.remove("copied");
-        btn.innerHTML = origText;
-      }, 2000);
-    });
-  });
-}
-
-function setupCliTabs() {
-  const tabs = document.querySelectorAll(".cli-workflow-tab[data-cli-tab]");
-  const panels = {
-    check: document.getElementById("cli-panel-check"),
-    init: document.getElementById("cli-panel-init"),
-    demo: document.getElementById("cli-panel-demo"),
-    dogfood: document.getElementById("cli-panel-dogfood")
-  };
-
-  tabs.forEach(tab => {
-    tab.addEventListener("click", () => {
-      const tabKey = tab.getAttribute("data-cli-tab");
-      tabs.forEach(t => {
-        t.classList.remove("active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("active");
-      tab.setAttribute("aria-selected", "true");
-
-      Object.entries(panels).forEach(([k, panel]) => {
-        if (!panel) return;
-        panel.style.display = (k === tabKey) ? "flex" : "none";
-      });
-    });
-  });
-}
-
-function setupSbomPanel() {
-  const tabs = document.querySelectorAll(".sbom-tab[data-sbom-tab]");
-  const panels = {
-    airgapped: document.getElementById("sbom-panel-airgapped"),
-    cyclonedx: document.getElementById("sbom-panel-cyclonedx"),
-    inventory: document.getElementById("sbom-panel-inventory"),
-    deps: document.getElementById("sbom-panel-deps")
-  };
-
-  tabs.forEach(tab => {
-    tab.addEventListener("click", () => {
-      const tabKey = tab.getAttribute("data-sbom-tab");
-      tabs.forEach(t => {
-        t.classList.remove("active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("active");
-      tab.setAttribute("aria-selected", "true");
-
-      Object.entries(panels).forEach(([k, panel]) => {
-        if (!panel) return;
-        panel.style.display = (k === tabKey) ? "flex" : "none";
-      });
-    });
-  });
-}
-
-// ============================================================================
-// Legal Modals & Cookie Consent Logic
-// ============================================================================
-function checkCookieConsent() {
-  try {
-    if (!localStorage.getItem("ayentra_cookie_consent")) {
-      const banner = document.getElementById("cookie-banner");
-      if (banner) banner.style.display = "block";
-    }
-  } catch (e) {}
-}
-
-function acceptCookies() {
-  try {
-    localStorage.setItem("ayentra_cookie_consent", "true");
-  } catch (e) {}
-  const banner = document.getElementById("cookie-banner");
-  if (banner) banner.style.display = "none";
-}
-
-const MODAL_CONTENT = {
-  privacy: {
-    title: "Privacy Policy",
-    body: `
-      <h4>1. Offline-First Architecture</h4>
-      <p>Ayentra runs 100% locally in your CI environment or developer workstation. No code, AST data, inputs, or bug reproductions are ever transmitted to external servers.</p>
-      <h4>2. Zero Telemetry</h4>
-      <p>Ayentra contains zero analytics trackers, telemetry pings, or background network calls.</p>
-      <h4>3. Data Retention and Deletion</h4>
-      <p>We do not store your code or data. Any emails sent for pilots or support are retained solely for direct correspondence. To request complete deletion of your contact records, email <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta);">ayentra.ai@gmail.com</a> and we will purge all records within 48 hours.</p>
-      <h4>4. Age Restrictions</h4>
-      <p>Ayentra is developer tooling intended strictly for professional developers and enterprise organizations. It is not directed at or designed for individuals under 18 years of age.</p>
-    `
-  },
-  terms: {
-    title: "Terms of Service",
-    body: `
-      <h4>1. License and Usage</h4>
-      <p>Ayentra core is distributed under standard open-source terms. You are free to inspect, verify, and run the engine on your repositories.</p>
-      <h4>2. Safe Sandbox Execution</h4>
-      <p>All candidate repairs synthesized by Ayentra run inside temporary isolated directory sandboxes. Ayentra never silently overwrites source files without explicit confirmation.</p>
-      <h4>3. Software Disclaimer and Liability</h4>
-      <p>Ayentra is provided on an "as is" and "as available" basis without warranties of any kind. You maintain full responsibility for code merged into your production branches.</p>
-      <h4>4. Pricing and Refund Policy</h4>
-      <p>The open-source engine is free of charge with zero hidden fees. Enterprise pilot engagements are individually scoped with zero automatic renewals and zero recurring surprise charges. Paid pilot agreements include a full refund within 14 days if initial CI integration milestones are not met.</p>
-    `
-  },
-  cookies: {
-    title: "Cookie and Local Storage Notice",
-    body: `
-      <h4>Zero Tracking Cookies</h4>
-      <p>This website uses zero advertising, tracking, or analytics cookies. The only data saved in your browser is your local UI theme and cookie acknowledgment preference in localStorage.</p>
-      <h4>Managing Preferences</h4>
-      <p>You can clear your localStorage at any time via your browser settings with zero impact on engine functionality.</p>
-    `
-  },
-  pilot: {
-    title: "Ayentra Pricing & Plans",
-    body: `
-      <h4>Production Backend Invariant Verification</h4>
-      <p style="margin-bottom: 14px;">Continuous invariant verification and deterministic sandbox repair across Python, TypeScript, Go, and Rust.</p>
-      
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px;">
-        <div style="background: var(--bg-surface); padding: 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-default); display: flex; flex-direction: column; justify-content: space-between;">
-          <div>
-            <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--accent-terracotta); letter-spacing: 0.05em;">Team Tier</div>
-            <h3 style="font-size: 18px; margin: 4px 0 8px 0;">Ayentra Team</h3>
-            <div style="font-size: 24px; font-weight: 700; color: var(--text-primary); margin-bottom: 6px;">$249 <span style="font-size: 13px; font-weight: 400; color: var(--text-muted);">/ month</span></div>
-            <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.4; margin-bottom: 12px;">Automated CI verification and property shrinking for backend engineering teams. 1,000 monthly test runs and SARIF security exports.</p>
-          </div>
-          <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9vLO8QFVKioO3V3aCs?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" style="text-align: center; justify-content: center; text-decoration: none; padding: 10px 14px; font-size: 13px;">Get Ayentra Team</a>
-        </div>
-
-        <div style="background: var(--bg-surface); padding: 16px; border-radius: var(--radius-sm); border: 2px solid var(--accent-terracotta); display: flex; flex-direction: column; justify-content: space-between;">
-          <div>
-            <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--accent-terracotta); letter-spacing: 0.05em;">Scale & Pilot</div>
-            <h3 style="font-size: 18px; margin: 4px 0 8px 0;">Ayentra Scale</h3>
-            <div style="font-size: 24px; font-weight: 700; color: var(--text-primary); margin-bottom: 6px;">$999 <span style="font-size: 13px; font-weight: 400; color: var(--text-muted);">/ month</span></div>
-            <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.4; margin-bottom: 12px;">Deep concurrency race detection and isolated sandbox repair. 5,000 monthly test runs and priority engineering support.</p>
-          </div>
-          <a href="https://checkout.dodopayments.com/buy/pdt_0Ns9wdJ98Rlp3q5sZ34ub?quantity=1" target="_blank" rel="noopener noreferrer" class="btn-primary" style="text-align: center; justify-content: center; text-decoration: none; padding: 10px 14px; font-size: 13px;">Get Ayentra Scale</a>
-        </div>
-      </div>
-
-      <div style="background: var(--bg-surface); padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-default); margin-bottom: 12px;">
-        <p style="font-size: 13px; color: var(--text-secondary); margin: 0;"><strong>Enterprise Tier ($2,500 to $5,000/mo):</strong> Unlimited self-hosted runners, custom AST guard templates, and SLA. Contact us at <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.</p>
-      </div>
-      <p style="font-size: 12px; color: var(--text-muted); margin: 0;">Payments processed securely via Dodo Payments. Zero hidden fees, cancel anytime.</p>
-    `
-  }
-};
-
-function openLegalModal(type) {
-  const modal = document.getElementById("site-modal");
-  const modalTitle = document.getElementById("modal-title");
-  const modalBody = document.getElementById("modal-body");
+function openModal(type) {
   const data = MODAL_CONTENT[type];
-
-  if (!modal || !modalTitle || !modalBody || !data) return;
-
-  modalTitle.textContent = data.title;
-  modalBody.innerHTML = data.body;
+  const modal = document.getElementById("site-modal");
+  const title = document.getElementById("modal-title");
+  const body = document.getElementById("modal-body");
+  if (!data || !modal || !title || !body) return;
+  title.textContent = data.title;
+  body.innerHTML = data.body;
   modal.style.display = "flex";
   document.body.style.overflow = "hidden";
 }
 
-function closeSiteModal() {
+function closeModal() {
   const modal = document.getElementById("site-modal");
   if (modal) modal.style.display = "none";
   document.body.style.overflow = "";
 }
 
-window.addEventListener("click", (e) => {
-  const modal = document.getElementById("site-modal");
-  if (e.target === modal) {
-    closeSiteModal();
-  }
-});
-
-window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    closeSiteModal();
-  }
-});
-
-/* ==========================================================================
-   Customer License & Credit Portal Logic (Self-Serve Management)
-   ========================================================================== */
-
 async function checkLicenseBalance() {
   const input = document.getElementById("portal-license-input");
   const btn = document.getElementById("portal-check-btn");
   const alertBox = document.getElementById("portal-status-alert");
-  const dashboard = document.getElementById("portal-dashboard-results");
-
+  const modePill = document.getElementById("portal-record-mode-pill");
   if (!input) return;
-  const key = input.value.trim();
 
+  const key = input.value.trim();
   if (!key) {
     if (alertBox) {
       alertBox.style.display = "block";
       alertBox.style.background = "var(--accent-danger-soft)";
-      alertBox.style.border = "1px solid var(--accent-danger)";
       alertBox.style.color = "var(--accent-danger)";
-      alertBox.textContent = "Please enter an Ayentra license key.";
+      alertBox.textContent = "Enter an Ayentra license key or select a sample preview key.";
     }
     return;
   }
 
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Checking...";
-  }
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
 
   try {
     const res = await fetch(`/api/portal?key=${encodeURIComponent(key)}`);
     const data = await res.json();
-
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Check Balance";
-    }
+    if (btn) { btn.disabled = false; btn.textContent = "Check Balance"; }
 
     if (data.valid) {
-      if (alertBox) {
-        alertBox.style.display = "none";
-      }
-      if (dashboard) {
-        dashboard.style.display = "block";
-      }
-
-      // Populate Metrics
-      const planNameEl = document.getElementById("portal-plan-name");
-      if (planNameEl) planNameEl.textContent = data.plan_tier || "Ayentra Team";
-
-      const planPriceEl = document.getElementById("portal-plan-price");
-      if (planPriceEl) planPriceEl.textContent = data.monthly_price || "$249 / month";
-
-      const creditsMetricEl = document.getElementById("portal-credits-metric");
-      if (creditsMetricEl) creditsMetricEl.textContent = `${data.remaining_credits.toLocaleString()} / ${data.total_credits.toLocaleString()} Runs`;
-
-      const creditsUsedEl = document.getElementById("portal-credits-used");
-      if (creditsUsedEl) creditsUsedEl.textContent = `${data.used_credits.toLocaleString()} CI runs consumed this cycle`;
-
-      const renewalEl = document.getElementById("portal-renewal-date");
-      if (renewalEl && data.renews_at) {
-        try {
-          const d = new Date(data.renews_at);
-          renewalEl.textContent = `Renews on ${d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}`;
-        } catch (e) {
-          renewalEl.textContent = "Monthly active cycle";
-        }
-      }
-
-      // Update Progress Bar
-      const percentText = document.getElementById("portal-percent-text");
-      if (percentText) percentText.textContent = `${data.percent_remaining}% Available`;
-
-      const progressBar = document.getElementById("portal-progress-bar");
-      if (progressBar) progressBar.style.width = `${Math.max(5, data.percent_remaining)}%`;
-
-      const totalRunsLabel = document.getElementById("portal-total-runs-label");
-      if (totalRunsLabel) totalRunsLabel.textContent = `${data.total_credits.toLocaleString()} Total Monthly Runs`;
-
-      const statusBadge = document.getElementById("portal-status-badge");
-      if (statusBadge) {
-        statusBadge.textContent = data.status === 'active' ? 'Active Subscription' : data.status;
-      }
-
-    } else {
-      if (alertBox) {
-        alertBox.style.display = "block";
-        alertBox.style.background = "var(--accent-danger-soft)";
-        alertBox.style.border = "1px solid var(--accent-danger)";
-        alertBox.style.color = "var(--accent-danger)";
-        alertBox.textContent = data.error || "License key not found or expired.";
-      }
-    }
-  } catch (err) {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Check Balance";
-    }
-
-    // Client-side fallback if running standalone without serverless api local runner
-    if (key === 'AYENTRA-TEAM-DEMO' || key === 'AYENTRA-SCALE-DEMO') {
-      const isScale = key.includes('SCALE');
-      const total = isScale ? 5000 : 1000;
-      const remaining = isScale ? 4720 : 842;
-      const used = total - remaining;
-      const pct = Math.round((remaining / total) * 100);
-
-      const planNameEl = document.getElementById("portal-plan-name");
-      if (planNameEl) planNameEl.textContent = isScale ? "Ayentra Scale" : "Ayentra Team";
-
-      const planPriceEl = document.getElementById("portal-plan-price");
-      if (planPriceEl) planPriceEl.textContent = isScale ? "$999 / month" : "$249 / month";
-
-      const creditsMetricEl = document.getElementById("portal-credits-metric");
-      if (creditsMetricEl) creditsMetricEl.textContent = `${remaining.toLocaleString()} / ${total.toLocaleString()} Runs`;
-
-      const creditsUsedEl = document.getElementById("portal-credits-used");
-      if (creditsUsedEl) creditsUsedEl.textContent = `${used.toLocaleString()} CI runs consumed this cycle`;
-
-      const percentText = document.getElementById("portal-percent-text");
-      if (percentText) percentText.textContent = `${pct}% Available`;
-
-      const progressBar = document.getElementById("portal-progress-bar");
-      if (progressBar) progressBar.style.width = `${pct}%`;
-
-      const totalRunsLabel = document.getElementById("portal-total-runs-label");
-      if (totalRunsLabel) totalRunsLabel.textContent = `${total.toLocaleString()} Total Monthly Runs`;
-
-      const renewalEl = document.getElementById("portal-renewal-date");
-      if (renewalEl) renewalEl.textContent = "Renews on Dec 13, 2026";
-
-      const statusBadge = document.getElementById("portal-status-badge");
-      if (statusBadge) statusBadge.textContent = "Active Subscription";
-
       if (alertBox) alertBox.style.display = "none";
-    } else {
-      if (alertBox) {
-        alertBox.style.display = "block";
-        alertBox.style.background = "var(--accent-danger-soft)";
-        alertBox.style.border = "1px solid var(--accent-danger)";
-        alertBox.style.color = "var(--accent-danger)";
-        alertBox.textContent = "Unable to connect to verification API. Check network connection.";
+      const isDemo = Boolean(data.is_demo) || key.includes("DEMO");
+      if (modePill) {
+        modePill.textContent = isDemo ? "SAMPLE DEMO PREVIEW (Simulated Record)" : "LIVE VERIFIED SUBSCRIPTION";
+        modePill.className = `status-pill ${isDemo ? "pill-warn" : "pill-pass"}`;
       }
+      document.getElementById("portal-plan-name").textContent = (data.plan_tier || "Ayentra Team") + (isDemo ? " (Demo)" : "");
+      document.getElementById("portal-plan-price").textContent = data.monthly_price || "$249 / month";
+      document.getElementById("portal-credits-metric").textContent = `${data.remaining_credits.toLocaleString()} / ${data.total_credits.toLocaleString()} Runs`;
+      document.getElementById("portal-credits-used").textContent = `${data.used_credits.toLocaleString()} ${isDemo ? "sample runs used" : "CI runs used this cycle"}`;
+      document.getElementById("portal-percent-text").textContent = `${data.percent_remaining}% Available`;
+      document.getElementById("portal-progress-bar").style.width = `${Math.max(5, data.percent_remaining)}%`;
+      document.getElementById("portal-renewal-date").textContent = isDemo ? "Sample Record Only" : "Active Customer Record";
+    } else if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "var(--accent-danger-soft)";
+      alertBox.style.color = "var(--accent-danger)";
+      alertBox.textContent = data.error || "License key not found.";
+    }
+  } catch (_err) {
+    if (btn) { btn.disabled = false; btn.textContent = "Check Balance"; }
+    if (key === "AYENTRA-TEAM-DEMO" || key === "AYENTRA-SCALE-DEMO") {
+      const isScale = key.includes("SCALE");
+      const total = isScale ? 5000 : 1000;
+      const rem = isScale ? 4720 : 842;
+      const pct = Math.round((rem / total) * 100);
+      if (modePill) {
+        modePill.textContent = "SAMPLE DEMO PREVIEW (Simulated Record)";
+        modePill.className = "status-pill pill-warn";
+      }
+      document.getElementById("portal-plan-name").textContent = (isScale ? "Ayentra Scale" : "Ayentra Team") + " (Demo)";
+      document.getElementById("portal-plan-price").textContent = isScale ? "$999 / month" : "$249 / month";
+      document.getElementById("portal-credits-metric").textContent = `${rem.toLocaleString()} / ${total.toLocaleString()} Runs`;
+      document.getElementById("portal-credits-used").textContent = `${(total - rem).toLocaleString()} sample runs used`;
+      document.getElementById("portal-percent-text").textContent = `${pct}% Available`;
+      document.getElementById("portal-progress-bar").style.width = `${pct}%`;
+      document.getElementById("portal-renewal-date").textContent = "Sample Record Only";
+      if (alertBox) alertBox.style.display = "none";
+    } else if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "var(--accent-danger-soft)";
+      alertBox.style.color = "var(--accent-danger)";
+      alertBox.textContent = "Unable to connect to portal API.";
     }
   }
 }
 
-function fillAndCheckLicense(key) {
-  const input = document.getElementById("portal-license-input");
-  if (input) {
-    input.value = key;
-    checkLicenseBalance();
-  }
-}
+function setupEventDelegation() {
+  document.addEventListener("click", (e) => {
+    const scenarioBtn = e.target.closest("[data-scenario]");
+    if (scenarioBtn) { renderScenario(scenarioBtn.getAttribute("data-scenario")); return; }
 
-function copyPortalCiSnippet() {
-  const code = `# Ayentra Automated CI Invariant Verification
-- name: Run Ayentra Verification
-  env:
-    AYENTRA_API_KEY: \${{ secrets.AYENTRA_API_KEY }}
-  run: |
-    pip install ayentra
-    ayentra check src/ --ci --json-out receipt.json`;
+    const qBtn = e.target.closest("[data-quickstart-tab]");
+    if (qBtn) { switchQuickstartTab(qBtn.getAttribute("data-quickstart-tab")); return; }
 
-  navigator.clipboard.writeText(code).then(() => {
-    const copyText = document.getElementById("portal-copy-text");
-    if (copyText) {
-      const old = copyText.textContent;
-      copyText.textContent = "Copied!";
-      setTimeout(() => {
-        copyText.textContent = old;
-      }, 2000);
+    const sBtn = e.target.closest("[data-sbom-tab]");
+    if (sBtn) { switchSbomTab(sBtn.getAttribute("data-sbom-tab")); return; }
+
+    const bBtn = e.target.closest("[data-bench-scope]");
+    if (bBtn) { renderBenchmarkScope(bBtn.getAttribute("data-bench-scope")); return; }
+
+    const modalBtn = e.target.closest("[data-modal]");
+    if (modalBtn) { openModal(modalBtn.getAttribute("data-modal")); return; }
+
+    const demoKeyBtn = e.target.closest("[data-demo-key]");
+    if (demoKeyBtn) {
+      const inp = document.getElementById("portal-license-input");
+      if (inp) inp.value = demoKeyBtn.getAttribute("data-demo-key");
+      checkLicenseBalance();
+      return;
     }
-  }).catch(() => {
-    // Fallback if clipboard API is blocked
-    const textarea = document.createElement("textarea");
-    textarea.value = code;
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand("copy");
-    document.body.removeChild(textarea);
-    const copyText = document.getElementById("portal-copy-text");
-    if (copyText) {
-      copyText.textContent = "Copied!";
-      setTimeout(() => {
-        copyText.textContent = "Copy CI Snippet";
-      }, 2000);
+
+    const copyEl = e.target.closest("[data-copy]");
+    if (copyEl) {
+      copyToClipboard(copyEl.getAttribute("data-copy"), "Copied command to clipboard");
+      return;
+    }
+
+    const actionEl = e.target.closest("[data-action]");
+    if (!actionEl) {
+      if (e.target.id === "site-modal") closeModal();
+      return;
+    }
+
+    const action = actionEl.getAttribute("data-action");
+    const cur = SCENARIOS[currentScenarioId];
+    if (action === "run-check") renderVerificationResult(cur, true);
+    else if (action === "view-inspector") switchViewMode("inspector");
+    else if (action === "view-prbot") switchViewMode("prbot");
+    else if (action === "copy-diff") copyToClipboard(cur.verifiedDiff, "Copied candidate unified diff");
+    else if (action === "copy-merge-cmd") copyToClipboard(cur.mergeCmd, "Copied apply command");
+    else if (action === "copy-quickstart") copyToClipboard(QUICKSTART_TABS[currentQuickstartTab].raw, "Copied quickstart snippet");
+    else if (action === "copy-sbom") copyToClipboard(SBOM_TABS[currentSbomTab].raw, "Copied SBOM snippet");
+    else if (action === "portal-check") checkLicenseBalance();
+    else if (action === "close-modal") closeModal();
+    else if (action === "accept-cookies") acceptCookies();
+    else if (action === "copy-ci-summary") {
+      copyToClipboard(`### Ayentra (${cur.language}): ${cur.verdict}\n- File: ${cur.file}\n- Counterexample: ${cur.counterexample}\n- Fix: ${cur.mergeCmd}`, "Copied CI summary");
+    } else if (action === "download-receipt") {
+      downloadJsonBlob(`ayentra-receipt-${cur.id}.json`, {
+        schema_version: "ayentra-universal-receipt-v1",
+        language: cur.language,
+        filepath: cur.file,
+        status: cur.verdict,
+        counterexample: cur.counterexample,
+        sandbox_verified: cur.sandboxVerified,
+        cases_evaluated: cur.cases,
+        schedules_explored: cur.schedules,
+      }, "Downloaded ayentra-universal-receipt-v1 JSON");
+    } else if (action === "download-sarif") {
+      downloadJsonBlob("ayentra-report.sarif", {
+        $schema: "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        version: "2.1.0",
+        runs: [{ tool: { driver: { name: "Ayentra", informationUri: "https://github.com/Somay-Saini/ayentra-ai" } }, results: [{ ruleId: cur.verdict, level: "error", message: { text: cur.plainBug }, locations: [{ physicalLocation: { artifactLocation: { uri: cur.file } } }] }] }]
+      }, "Downloaded SARIF 2.1.0 report");
     }
   });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeModal();
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      renderVerificationResult(SCENARIOS[currentScenarioId], true);
+    }
+  });
+
+  const portalInput = document.getElementById("portal-license-input");
+  if (portalInput) {
+    portalInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); checkLicenseBalance(); }
+    });
+  }
+}
+
+function checkCookieConsent() {
+  try {
+    if (!localStorage.getItem("ayentra_cookie_consent")) {
+      const b = document.getElementById("cookie-banner");
+      if (b) b.style.display = "block";
+    }
+  } catch (_e) {}
+}
+
+function acceptCookies() {
+  try { localStorage.setItem("ayentra_cookie_consent", "true"); } catch (_e) {}
+  const b = document.getElementById("cookie-banner");
+  if (b) b.style.display = "none";
+}
+
+function copyToClipboard(text, message) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast(message)).catch(() => fallbackCopy(text, message));
+  } else {
+    fallbackCopy(text, message);
+  }
+}
+
+function fallbackCopy(text, message) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+  showToast(message);
+}
+
+function showToast(msg) {
+  const t = document.getElementById("site-toast");
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2300);
 }

@@ -39,7 +39,17 @@ from ayentra.dogfood import (
     synthesize_plain_english_bug,
 )
 from ayentra.engine import run_verification_engine
+from ayentra.benchmark_suite import run_multilang_benchmark
+from ayentra.js_runner import run_js_ts_dynamic_verification
 from ayentra.polyglot import is_polyglot_file, scan_polyglot_file, scan_polyglot_path
+from ayentra.polyglot_repair import synthesize_polyglot_patch
+from ayentra.report import compute_file_sha256
+from ayentra.universal_ir import (
+    UniversalVerificationResult,
+    VerificationStatus,
+    build_universal_receipt,
+    detect_language_capabilities,
+)
 from ayentra.repair import generate_and_verify_patch, verify_candidate_source
 from ayentra.report import print_diagnostic_report
 from ayentra.sarif import build_sarif_report, polyglot_to_sarif
@@ -872,14 +882,22 @@ def build_parser() -> argparse.ArgumentParser:
     sug_p.add_argument("--json-out", default=None, help="Write AST suggestions and static findings as JSON")
     sug_p.add_argument("--emit-toml", default=None, help="Write candidate [[invariants]] starter entries to TOML path")
 
-    scan_p = sub.add_parser("scan", help="Unified polyglot invariant and static risk scan (Python, Go, TypeScript/JS)")
+    scan_p = sub.add_parser("scan", help="Unified polyglot invariant and concurrency scan (Python, TS/JS, Go, Rust, JVM, C++, C#, Ruby/PHP)")
     scan_p.add_argument("target", nargs="?", default=".", help="Path to target file or directory (default: .)")
     scan_p.add_argument("--json-out", default=None, help="Write unified scan JSON report to path")
     scan_p.add_argument("--sarif", default=None, help="Write OASIS SARIF 2.1.0 report for polyglot findings")
     scan_p.add_argument("--changed-only", action="store_true", help="Scan only files modified in git relative to --git-ref")
     scan_p.add_argument("--git-ref", default="HEAD", help="Git ref used with --changed-only (default: HEAD)")
 
-    doc_p = sub.add_parser("doctor", help="Check Python environment, dependencies, config, baseline, and discoverable targets")
+    lang_p = sub.add_parser("languages", help="Show supported language adapters, capabilities, and locally detected runtimes")
+    lang_p.add_argument("--json-out", default=None, help="Write JSON language capability matrix to path")
+
+    bench_p = sub.add_parser("benchmark", help="Run the reproducible 30-case multi-language verification benchmark corpus")
+    bench_p.add_argument("--seed", type=int, default=42, help="Deterministic seed (default: 42)")
+    bench_p.add_argument("--max-examples", type=int, default=40, help="Max examples per dynamic case (default: 40)")
+    bench_p.add_argument("--json-out", default=None, help="Write JSON benchmark report to path")
+
+    doc_p = sub.add_parser("doctor", help="Check runtime environment, multi-language toolchains, dependencies, and config")
     doc_p.add_argument("--path", default=".", help="Project root directory (default: .)")
     doc_p.add_argument("--json-out", default=None, help="Write doctor diagnostics JSON to path")
 
@@ -1588,6 +1606,81 @@ def main(argv: Sequence[str] | None = None) -> int:
                 console.print(f"[green]Skipped unchanged target under --changed-only: {target_path.name}[/green]")
                 return 0
 
+        if is_polyglot_file(target_path):
+            p_scan = scan_polyglot_file(target_path)
+            if p_scan.language == "typescript":
+                u_res = run_js_ts_dynamic_verification(
+                    target_path,
+                    seed=args.seed,
+                    max_examples=args.max_examples,
+                )
+            else:
+                finding_dicts = [
+                    {
+                        "rule_id": f.rule_id,
+                        "severity": f.severity,
+                        "category": f.category,
+                        "target": f.target,
+                        "line": f.lineno,
+                        "message": f.message,
+                        "suggested_fix": f.suggested_fix,
+                    }
+                    for f in p_scan.findings
+                ]
+                status = VerificationStatus.STATIC_RISK_DETECTED if finding_dicts else VerificationStatus.NO_VIOLATION_FOUND
+                u_res = UniversalVerificationResult(
+                    filepath=target_path.as_posix(),
+                    language=p_scan.language,
+                    adapter=p_scan.adapter,
+                    status=status,
+                    contracts_checked=[c.expression for c in p_scan.contracts],
+                    findings=finding_dicts,
+                    coverage_limitations=[f"Dynamic runtime execution is not enabled for {p_scan.language}; ran structural and contract verification."],
+                    runtime_used="static-adapter",
+                )
+
+            src_sha = compute_file_sha256(target_path)
+            receipt_doc = build_universal_receipt(u_res, src_sha)
+
+            if getattr(args, "sarif", None) or getattr(args, "format", "default") == "sarif":
+                sarif_doc = polyglot_to_sarif([p_scan], root_dir=target_path.parent)
+                if getattr(args, "sarif", None):
+                    sp = Path(args.sarif)
+                    sp.parent.mkdir(parents=True, exist_ok=True)
+                    sp.write_text(json.dumps(sarif_doc, indent=2), encoding="utf-8")
+                    console.print(f"[dim]Wrote polyglot SARIF 2.1.0 report to {sp.as_posix()}[/dim]")
+                if getattr(args, "format", "default") == "sarif":
+                    print(json.dumps(sarif_doc, indent=2))
+
+            if getattr(args, "json_out", None):
+                out_p = Path(args.json_out)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(receipt_doc, indent=2) + "\n", encoding="utf-8")
+                console.print(f"[dim]Wrote universal VerificationReceipt JSON to {out_p.as_posix()}[/dim]")
+            elif getattr(args, "format", "default") == "json":
+                print(json.dumps(receipt_doc, indent=2))
+
+            if getattr(args, "format", "default") == "default":
+                status_color = "red" if u_res.status == VerificationStatus.VIOLATION_VERIFIED else ("yellow" if u_res.findings else "green")
+                body_lines = [
+                    f"Language / Adapter: [bold]{u_res.language}[/bold] ({u_res.adapter})",
+                    f"Confidence Verdict: [bold {status_color}]{u_res.status.value}[/bold {status_color}]",
+                    f"Runtime: {u_res.runtime_used or 'static'} | Cases: {u_res.cases_evaluated} | Async Schedules: {u_res.schedules_explored}",
+                ]
+                for ce in u_res.counterexamples:
+                    body_lines.append(f"[bold red]Counterexample ({ce.method_or_fn}):[/bold red] {json.dumps(ce.inputs)}")
+                    for step_line in ce.schedule_trace:
+                        body_lines.append(f"  - {step_line}")
+                    body_lines.append(f"  Observed State: {json.dumps(ce.observed_state)}")
+                for fnd in u_res.findings:
+                    body_lines.append(f"[yellow][{fnd['rule_id']}] L{fnd['line']} ({fnd['severity']}):[/yellow] {fnd['message']}")
+                for lim in u_res.coverage_limitations:
+                    body_lines.append(f"[dim]Scope note: {lim}[/dim]")
+                console.print(Panel("\n".join(body_lines), title=f"[bold]Ayentra Universal Check: {target_path.name}[/bold]", border_style=status_color))
+
+            has_failure = bool(u_res.counterexamples) or any(f.get("severity") in ("critical", "high") for f in u_res.findings)
+            return 1 if has_failure else 0
+
         try:
             report, engine_res, patch_results = execute_full_check(
                 target_path,
@@ -1896,6 +1989,74 @@ def main(argv: Sequence[str] | None = None) -> int:
             console.print(f"[dim]Wrote polyglot SARIF 2.1.0 report to {sarif_p.as_posix()}[/dim]")
         return 0
 
+    if args.command == "languages":
+        caps = detect_language_capabilities()
+        table = Table(title="Ayentra Universal Language & Runtime Matrix", show_header=True, header_style="bold")
+        table.add_column("Language")
+        table.add_column("Adapter")
+        table.add_column("Static Rules", justify="right")
+        table.add_column("Dynamic Fuzz", justify="center")
+        table.add_column("Race Explorer", justify="center")
+        table.add_column("Sandbox Fix", justify="center")
+        table.add_column("Local Runtime")
+        for cap in caps:
+            rt_str = f"[green]{cap.runtime_version}[/green]" if cap.runtime_available else f"[yellow]{cap.runtime_binary} (not installed)[/yellow]"
+            table.add_row(
+                cap.display_name,
+                cap.adapter_name,
+                str(cap.static_rules_count),
+                "LIVE" if cap.supports_dynamic_execution else "Planned",
+                "LIVE" if cap.supports_concurrency_exploration else "Planned",
+                "LIVE" if cap.supports_sandbox_repair else "Diff Only",
+                rt_str,
+            )
+        console.print(table)
+        if getattr(args, "json_out", None):
+            out_p = Path(args.json_out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps({"languages": [c.to_dict() for c in caps]}, indent=2) + "\n", encoding="utf-8")
+            console.print(f"[dim]Wrote language capabilities JSON to {out_p.as_posix()}[/dim]")
+        return 0
+
+    if args.command == "benchmark":
+        summary = run_multilang_benchmark(seed=args.seed, max_examples=args.max_examples)
+        table = Table(title="Ayentra 30-Case Multi-Language Reproducible Benchmark", show_header=True, header_style="bold")
+        table.add_column("ID")
+        table.add_column("Language")
+        table.add_column("Type")
+        table.add_column("Title")
+        table.add_column("Confidence Status")
+        table.add_column("Outcome")
+        table.add_column("Time (ms)", justify="right")
+        for row in summary["results"]:
+            color = "green" if row["outcome"] in ("CAUGHT", "PASS_CLEAN", "LABELED_UNSUPPORTED") else "red"
+            table.add_row(
+                row["case_id"],
+                row["language"],
+                row["kind"],
+                row["title"],
+                row["status"],
+                f"[{color}]{row['outcome']}[/{color}]",
+                f"{row['duration_ms']:.1f}",
+            )
+        console.print(table)
+        console.print(
+            Panel(
+                f"Buggy Targets Caught: [bold]{summary['buggy_caught']} / {summary['buggy_cases']} ({summary['buggy_detection_rate_pct']}%)[/bold]\n"
+                f"Clean Control False Positives: [bold]{summary['false_positives']} / {summary['clean_controls']} ({summary['false_positive_rate_pct']}%)[/bold]\n"
+                f"Honest Unsupported Controls: [bold]{summary['unsupported_controls']}[/bold]\n"
+                f"Total Duration: {summary['total_duration_ms']} ms | SHA-256: [dim]{summary['suite_sha256'][:16]}...[/dim]",
+                title="[bold green]Benchmark Summary[/bold green]",
+                border_style="green",
+            )
+        )
+        if getattr(args, "json_out", None):
+            out_p = Path(args.json_out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+            console.print(f"[dim]Wrote benchmark JSON to {out_p.as_posix()}[/dim]")
+        return 0
+
     if args.command == "doctor":
         import importlib.metadata
 
@@ -2018,6 +2179,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"requires an active Ayentra Scale ($999/mo) or Enterprise license key.\nUpgrade at {UPGRADE_URL}"
             )
             return 3
+
+        if is_polyglot_file(target_path):
+            p_res = synthesize_polyglot_patch(target_path, seed=args.seed, max_examples=args.max_examples)
+            diff_text = p_res.unified_diff.strip() or "# No changes synthesized"
+            console.print(
+                Panel(
+                    Syntax(diff_text, "diff", theme="ansi_light", line_numbers=False),
+                    title=f"[bold cyan]Polyglot Patch [{p_res.status_label}] ({p_res.strategy_name})[/bold cyan]",
+                    border_style="cyan" if p_res.sandbox_verified else "yellow",
+                )
+            )
+            if not p_res.unified_diff.strip():
+                return 0
+            if p_res.language == "typescript" and not p_res.sandbox_verified:
+                console.print("[bold red]Aborting:[/bold red] Candidate TypeScript/JS patch did not pass all 3 Node.js sandbox gates.")
+                return 1
+            if not args.yes:
+                console.print("[bold yellow]Non-destructive preview only:[/bold yellow] Pass --yes to write this patch to disk.")
+                return 0
+            target_path.write_text(p_res.patched_source, encoding="utf-8")
+            console.print(f"[bold green]Applied patch ({p_res.status_label}) to {target_path.as_posix()}[/bold green]")
+            return 0
 
         _, engine_res, patch_results = execute_full_check(
             target_path,
