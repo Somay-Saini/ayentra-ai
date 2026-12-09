@@ -1,4 +1,4 @@
-name: 'Ayentra AI'
+name: 'Ayentra'
 description: 'Prove backend invariants and auto-repair concurrency or logic bugs in sandbox before merge.'
 author: 'Ayentra'
 

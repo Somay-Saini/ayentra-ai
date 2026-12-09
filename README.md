@@ -4,6 +4,7 @@ Verify whether critical backend behavior holds before code ships across your sta
 
 [![Live Showcase](https://img.shields.io/badge/Live_Showcase-ayentra--ai.vercel.app-9E3310?style=flat-square)](https://ayentra-ai.vercel.app/)
 [![GitHub Repo](https://img.shields.io/badge/GitHub-Somay--Saini%2Fayentra--ai-14161A?style=flat-square)](https://github.com/Somay-Saini/ayentra-ai)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Ayentra-0969DA?style=flat-square)](https://github.com/marketplace/actions/ayentra-ai)
 [![Security Policy](https://img.shields.io/badge/Security_Policy-SECURITY.md-115E32?style=flat-square)](https://github.com/Somay-Saini/ayentra-ai/blob/main/SECURITY.md)
 
 ## Quickstart in 60 Seconds
