@@ -1,5 +1,5 @@
 name: 'Ayentra AI'
-description: 'Catches concurrency race conditions and logic invariant violations with property-based shrinking and sandbox auto-patch verification.'
+description: 'Prove backend invariants and auto-repair concurrency or logic bugs in sandbox before merge.'
 author: 'Ayentra'
 
 branding:
