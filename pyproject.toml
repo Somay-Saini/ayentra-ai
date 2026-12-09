@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ayentra"
+version = "1.0.3"
+description = "Invariant-aware verification gate with property-based shrinking, deterministic concurrency checks, and sandbox patch verification."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [
+    { name = "Ayentra", email = "ayentra.ai@gmail.com" }
+]
+keywords = [
+    "verification",
+    "invariants",
+    "concurrency",
+    "race-conditions",
+    "property-testing",
+    "hypothesis",
+    "auto-repair",
+    "testing"
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
+dependencies = [
+    "hypothesis>=6.0.0",
+    "pytest>=7.0.0",
+    "rich>=13.0.0",
+]
+
+[project.urls]
+Homepage = "https://ayentra-ai.vercel.app/"
+Documentation = "https://github.com/Somay-Saini/ayentra-ai#readme"
+Repository = "https://github.com/Somay-Saini/ayentra-ai.git"
+"Issue Tracker" = "https://github.com/Somay-Saini/ayentra-ai/issues"
+Changelog = "https://github.com/Somay-Saini/ayentra-ai/blob/main/CHANGELOG.md"
+
+[project.scripts]
+ayentra = "ayentra.cli:main"
+
+[project.entry-points.pytest11]
+ayentra = "ayentra.pytest_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ayentra = ["site/*", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["examples", "tests"]
+python_files = ["test_*.py"]

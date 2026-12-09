@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ayentra | Pre-Merge Concurrency &amp; Invariant Verification Across Languages</title>
+  <meta name="description" content="Your tests pass. Does your system hold under concurrency? Catch double-spends, race conditions, and invariant drift across Python, TypeScript, Go, Rust, JVM, C++, C#, and Ruby before code ships.">
+  <link rel="canonical" href="https://ayentra-ai.vercel.app/">
+  <meta property="og:title" content="Ayentra | Your Tests Pass. Does Your System Hold Under Concurrency?">
+  <meta property="og:description" content="Catch concurrency races, broken invariants, and state corruption across 8 backend stacks before merge, backed by reproducible counterexamples and sandbox checks.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ayentra-ai.vercel.app/">
+  <meta property="og:image" content="https://ayentra-ai.vercel.app/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Ayentra | Pre-Merge Concurrency &amp; Invariant Verification">
+  <meta name="twitter:description" content="Systematically explore adversarial inputs and parallel execution schedules across Python, TypeScript, Go, Rust, JVM, C++, C#, and Ruby.">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="styles.css?ui=glass2">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Ayentra",
+    "operatingSystem": "Cross-platform",
+    "applicationCategory": "DeveloperApplication",
+    "description": "Multi-language backend invariant verification and deterministic concurrency testing gate for CI pipelines.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0.00",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="nav-header">
+    <div class="nav-container">
+      <a href="#main-content" class="brand-wrapper">
+        <picture>
+          <source srcset="logo.webp" type="image/webp">
+          <img src="logo-64.png" width="30" height="30" alt="Ayentra logo" class="brand-logo" decoding="async" fetchpriority="high">
+        </picture>
+        <span class="brand-name">Ayentra</span>
+      </a>
+
+      <nav aria-label="Primary navigation">
+        <ul class="nav-links">
+          <li><a href="#demo" class="nav-link">Playground</a></li>
+          <li><a href="#languages" class="nav-link">Languages</a></li>
+          <li><a href="#benchmark" class="nav-link">Benchmarks</a></li>
+          <li><a href="#sbom" class="nav-link">Trust &amp; SBOM</a></li>
+          <li><a href="https://github.com/Somay-Saini/ayentra-ai" target="_blank" rel="noopener noreferrer" class="nav-link">GitHub</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="#portal" class="btn-secondary btn-sm">Portal</a>
+        <a href="#pricing" class="btn-primary btn-sm">Pricing</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- 01. Hero -->
+    <div class="hero-backdrop">
+      <section class="hero-section" aria-labelledby="hero-heading">
+        <div class="hero-eyebrow">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>Offline-First Verification Gate for Backend Systems</span>
+        </div>
+
+        <h1 id="hero-heading" class="hero-title">
+          Your tests pass.<br>
+          <span class="hero-title-accent">Does your system hold under concurrency?</span>
+        </h1>
+
+        <p class="hero-subtitle">
+          Standard unit tests verify one happy request at a time. Ayentra systematically explores edge inputs and concurrent execution timings across Python, TypeScript, Go, Rust, Java, C++, C#, and Ruby to shrink real failures into minimal counterexamples before merge.
+        </p>
+
+        <div class="hero-cta-group">
+          <a href="#demo" class="btn-primary">Try Live Playground</a>
+
+          <div class="cli-badge-group" data-copy="pip install ayentra" title="Click to copy install command">
+            <code class="cli-badge-code"><span>$ </span>pip install ayentra</code>
+            <button type="button" class="cli-copy-btn btn-sm" data-copy="pip install ayentra" aria-label="Copy pip install command">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              <span>Copy</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-proof-bar">
+          <div class="hero-proof-item"><span class="check-icon" aria-hidden="true">&#10003;</span><span>Minimal 2-line counterexamples</span></div>
+          <div class="hero-proof-item"><span class="check-icon" aria-hidden="true">&#10003;</span><span>Explicit confidence verdicts</span></div>
+          <div class="hero-proof-item"><span class="check-icon" aria-hidden="true">&#10003;</span><span>Zero external code egress</span></div>
+          <div class="hero-proof-item"><span class="check-icon" aria-hidden="true">&#10003;</span><span>Sandbox-checked candidate diffs</span></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 02. Visual Problem Demonstration -->
+    <section class="section-block" id="problem" aria-labelledby="problem-heading">
+      <div class="section-header-centered">
+        <div class="section-badge">Why Unit Tests Miss Production Outages</div>
+        <h2 id="problem-heading" class="section-title">One Bug. Two Simultaneous Requests. One Corrupted Balance.</h2>
+        <p class="section-desc">
+          Engineers do not wake up thinking about scheduling algorithms. They wake up to double-spent balances, oversold inventory, and duplicate webhook payouts that passed every CI check.
+        </p>
+      </div>
+
+      <div class="cards-grid-three">
+        <article class="card-panel">
+          <div class="stage-tag stage-pass">Stage 01 | Sequential Unit Test</div>
+          <h3 class="card-title">Single Call Passes Green</h3>
+          <p class="card-copy">
+            Your CI runs one withdrawal against a balance of 1,000. After the <code>await</code> returns, balance sits at 400. Every assertion passes.
+          </p>
+          <pre class="inline-code-box">test("holds 600 cleanly"):
+  escrow.holdFunds(600)
+  expect(escrow.available).toBe(400)
+# Result: PASS (False Confidence)</pre>
+        </article>
+
+        <article class="card-panel">
+          <div class="stage-tag stage-fail">Stage 02 | 2:00 AM Parallel Load</div>
+          <h3 class="card-title">Concurrent Check-Then-Act Leak</h3>
+          <p class="card-copy">
+            Two requests hit the endpoint together. Both read <code>available = 1000</code> before pausing at <code>await</code>. Both debit 600. Balance drifts to -200.
+          </p>
+          <pre class="inline-code-box">Worker A reads available=1000 -> awaits
+Worker B reads available=1000 -> awaits
+A writes 400 | B writes -200
+# Invariant available &gt;= 0 FAILED</pre>
+        </article>
+
+        <article class="card-panel">
+          <div class="stage-tag stage-verified">Stage 03 | Caught Pre-Merge</div>
+          <h3 class="card-title">Reproduced &amp; Sandbox-Checked</h3>
+          <p class="card-copy">
+            Ayentra fires interleaved schedules locally before code merges, prints the exact worker trace, and verifies a serialized patch in a temp sandbox.
+          </p>
+          <pre class="inline-code-box">Status: VIOLATION_VERIFIED
+Counterexample: holdFunds(600) x 2
+Observed: available=-200, escrow=1200
+Fix Sandbox Gate: 3/3 PASS</pre>
+        </article>
+      </div>
+    </section>
+
+    <!-- 03. Interactive Multi-Language Playground -->
+    <section class="section-band" id="demo" aria-labelledby="demo-heading">
+      <div class="section-block">
+        <div class="section-header-centered">
+          <div class="section-badge">Interactive Multi-Language Playground</div>
+          <h2 id="demo-heading" class="section-title">Inspect Real Bugs Across Stacks in Seconds</h2>
+          <p class="section-desc">
+            Select a real concurrency, inventory, webhook, or lock bug below and press Run Check to inspect the reproduced schedule trace, minimal counterexample, unified diff, and downloadable receipt.
+          </p>
+        </div>
+
+        <div class="demo-container">
+          <div class="demo-scenario-bar">
+            <div class="scenario-tabs" role="tablist" aria-label="Backend bug scenarios">
+              <button type="button" class="scenario-tab active" data-scenario="double_spend_ts" role="tab" aria-selected="true" id="tab-double_spend_ts">
+                <span class="lang-chip">TS</span>
+                <span>Double Spend Race</span>
+              </button>
+              <button type="button" class="scenario-tab" data-scenario="inventory_py" role="tab" aria-selected="false" id="tab-inventory_py">
+                <span class="lang-chip">PY</span>
+                <span>Inventory Corruption</span>
+              </button>
+              <button type="button" class="scenario-tab" data-scenario="wallet_go" role="tab" aria-selected="false" id="tab-wallet_go">
+                <span class="lang-chip">GO</span>
+                <span>Goroutine Wallet Race</span>
+              </button>
+              <button type="button" class="scenario-tab" data-scenario="lock_rust" role="tab" aria-selected="false" id="tab-lock_rust">
+                <span class="lang-chip">RS</span>
+                <span>Mutex Across Await</span>
+              </button>
+              <button type="button" class="scenario-tab" data-scenario="webhook_ts" role="tab" aria-selected="false" id="tab-webhook_ts">
+                <span class="lang-chip">TS</span>
+                <span>Duplicate Webhook</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="demo-toolbar">
+            <div class="view-mode-tabs" role="tablist" aria-label="Demo view mode">
+              <button type="button" class="view-tab active" id="tab-view-inspector" role="tab" aria-selected="true" data-action="view-inspector">Code &amp; Sandbox Inspector</button>
+              <button type="button" class="view-tab" id="tab-view-prbot" role="tab" aria-selected="false" data-action="view-prbot">Interactive PR Simulation</button>
+            </div>
+
+            <div class="demo-action-group">
+              <button type="button" class="btn-secondary btn-sm" id="demo-sarif-btn" data-action="download-sarif">Download SARIF</button>
+              <button type="button" class="btn-secondary btn-sm" id="demo-ci-summary-btn" data-action="copy-ci-summary">Copy CI Summary</button>
+              <button type="button" class="btn-run" id="run-verification-btn" data-action="run-check">&#9654; Run Check</button>
+            </div>
+          </div>
+
+          <div class="demo-workspace" id="workspace-inspector" role="tabpanel" aria-labelledby="tab-view-inspector">
+            <div class="code-pane">
+              <div class="pane-header">
+                <span class="pane-file-title" id="pane-file-name">examples/polyglot/escrow_service.ts</span>
+                <span class="pane-tag pill-info" id="pane-tag">TypeScript + Node.js Dynamic</span>
+              </div>
+              <div class="why-missed-bar" id="why-missed-bar">
+                <strong>Why normal tests miss it:</strong> Sequential calls finish before another worker runs, so balance stays non-negative until two async requests interleave across await.
+              </div>
+              <div class="editor-wrapper">
+                <pre class="code-block"><code id="code-content"><div class="code-line-row"><span class="line-num">1</span><span class="line-code"><span class="cmt">// ayentra:invariant(this.escrow >= 0 && this.available >= 0)</span></span></div><div class="code-line-row"><span class="line-num">2</span><span class="line-code"><span class="kw">export class</span> <span class="fn">EscrowService</span> {</span></div><div class="code-line-row"><span class="line-num">3</span><span class="line-code">  <span class="kw">private</span> available = <span class="num">1000</span>;</span></div><div class="code-line-row"><span class="line-num">4</span><span class="line-code">  <span class="kw">private</span> escrow = <span class="num">0</span>;</span></div><div class="code-line-row"><span class="line-num">5</span><span class="line-code"> </span></div><div class="code-line-row"><span class="line-num">6</span><span class="line-code">  <span class="kw">async</span> <span class="fn">holdFunds</span>(rawAmount: <span class="kw">string</span>, req: { body: Record&lt;<span class="kw">string</span>, unknown&gt; }) {</span></div><div class="code-line-row"><span class="line-num">7</span><span class="line-code">    <span class="kw">const</span> amount = parseFloat(rawAmount);</span></div><div class="code-line-row"><span class="line-num">8</span><span class="line-code">    <span class="kw">if</span> (<span class="kw">this</span>.available >= amount) {</span></div><div class="code-line-row"><span class="line-num">9</span><span class="line-code">      <span class="kw">await</span> Promise.resolve(); <span class="cmt">// Suspends microtask: Worker B enters</span></span></div><div class="code-line-row"><span class="line-num">10</span><span class="line-code">      <span class="kw">this</span>.available -= amount;</span></div><div class="code-line-row"><span class="line-num">11</span><span class="line-code">      <span class="kw">this</span>.escrow += amount;</span></div><div class="code-line-row"><span class="line-num">12</span><span class="line-code">    }</span></div><div class="code-line-row"><span class="line-num">13</span><span class="line-code">    <span class="kw">const</span> audit = JSON.parse(rawAmount);</span></div><div class="code-line-row"><span class="line-num">14</span><span class="line-code">    Object.assign(<span class="kw">this</span>, req.body);</span></div><div class="code-line-row"><span class="line-num">15</span><span class="line-code">  }</span></div><div class="code-line-row"><span class="line-num">16</span><span class="line-code">}</span></div></code></pre>
+              </div>
+            </div>
+
+            <div class="inspector-pane">
+              <div class="pane-header">
+                <span class="step-title">Verification Inspector</span>
+                <span class="pane-tag pill-pass" id="inspector-engine-pill">Offline Sandbox Ready</span>
+              </div>
+              <div class="inspector-body" id="inspector-body"><div class="step-card">
+      <div class="step-header">
+        <span class="step-title">1. Confidence Verdict &amp; Trace</span>
+        <span class="status-pill pill-fail">VIOLATION_VERIFIED</span>
+      </div>
+      <div style="font-size: 13px; color: var(--text-secondary);">Engine: <strong>Node.js Dynamic + Promise.all Race Explorer</strong> | Evaluated: 13 cases</div>
+      <div class="counterexample-box">
+        <div style="font-weight: 700; margin-bottom: 4px;">EscrowService.holdFunds('600') || EscrowService.holdFunds('600')</div>
+        <div style="white-space: pre-wrap;">Worker 1 reads available=1000, pauses at await Promise.resolve().
+Worker 2 reads available=1000, pauses at await.
+Both resume -&gt; available becomes -200, escrow becomes 1200.
+Invariant (this.escrow &gt;= 0 &amp;&amp; this.available &gt;= 0) FAILED.</div>
+      </div>
+    </div>
+
+    <div class="sandbox-card">
+      <div class="step-header">
+        <span class="step-title">2. Candidate Repair &amp; Sandbox</span>
+        <span class="status-pill pill-pass">Verified Fix</span>
+      </div>
+      <ul class="sandbox-check-list">
+         <li class="sandbox-check-item"><span>Counterexample Replay</span><strong style="color: var(--accent-green);">PASS</strong></li>
+         <li class="sandbox-check-item"><span>Adversarial Property Sweep</span><strong style="color: var(--accent-green);">PASS</strong></li>
+         <li class="sandbox-check-item"><span>Static Rescan &amp; Regression Suite</span><strong style="color: var(--accent-green);">PASS</strong></li>
+       </ul>
+      <div class="pr-diff-container">
+        <div class="pr-diff-header"><span>Unified Patch Diff</span><span>examples/polyglot/escrow_service.ts</span></div>
+        <div class="pr-diff-content"><span class="diff-line">--- a/escrow_service.ts</span><span class="diff-line">+++ b/escrow_service.ts</span><span class="diff-line diff-hunk">@@ -1,14 +1,26 @@</span><span class="diff-line"> export class EscrowService {</span><span class="diff-line diff-add">+  private _lock: Promise&lt;void&gt; = Promise.resolve();</span><span class="diff-line">   private available = 1000;</span><span class="diff-line">   private escrow = 0;</span><span class="diff-line"> </span><span class="diff-line">   async holdFunds(rawAmount: string): Promise&lt;void&gt; {</span><span class="diff-line diff-del">-    const amount = parseFloat(rawAmount);</span><span class="diff-line diff-del">-    if (this.available &gt;= amount) {</span><span class="diff-line diff-del">-      await Promise.resolve();</span><span class="diff-line diff-del">-      this.available -= amount;</span><span class="diff-line diff-del">-      this.escrow += amount;</span><span class="diff-line diff-del">-    }</span><span class="diff-line diff-add">+    const prev = this._lock;</span><span class="diff-line diff-add">+    let release = () =&gt; {};</span><span class="diff-line diff-add">+    this._lock = new Promise&lt;void&gt;((r) =&gt; { release = r; });</span><span class="diff-line diff-add">+    await prev;</span><span class="diff-line diff-add">+    try {</span><span class="diff-line diff-add">+      const amount = parseFloat(rawAmount);</span><span class="diff-line diff-add">+      if (!Number.isFinite(amount) || amount &lt;= 0) {</span><span class="diff-line diff-add">+        throw new RangeError("amount must be finite positive");</span><span class="diff-line diff-add">+      }</span><span class="diff-line diff-add">+      if (this.available &gt;= amount) {</span><span class="diff-line diff-add">+        await Promise.resolve();</span><span class="diff-line diff-add">+        this.available -= amount;</span><span class="diff-line diff-add">+        this.escrow += amount;</span><span class="diff-line diff-add">+      }</span><span class="diff-line diff-add">+    } finally {</span><span class="diff-line diff-add">+      release();</span><span class="diff-line diff-add">+    }</span><span class="diff-line">   }</span><span class="diff-line"> }</span></div>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn-secondary btn-sm" data-action="copy-diff">Copy Unified Diff</button>
+        <button type="button" class="btn-secondary btn-sm" data-action="download-receipt">Export JSON Receipt</button>
+      </div>
+    </div>
+
+    <div class="receipt-card">
+      <div class="receipt-title-row">
+        <span style="color: var(--code-str); font-weight: 700;">ayentra-universal-receipt-v1</span>
+        <span class="receipt-val">267.9 ms</span>
+      </div>
+      <div class="receipt-kv"><span class="receipt-key">Language:</span><span class="receipt-val">typescript</span></div>
+      <div class="receipt-kv"><span class="receipt-key">Status:</span><span class="receipt-pass-val">3-Gate Node.js Sandbox: PASS</span></div>
+    </div></div>
+            </div>
+          </div>
+
+          <div class="pr-bot-workspace" id="workspace-prbot" role="tabpanel" aria-labelledby="tab-view-prbot" style="display: none;">
+            <div class="step-header" style="margin-bottom: 14px;">
+              <div>
+                <h3 id="pr-sim-title" class="card-title" style="margin-bottom: 4px;">Interactive PR Bot Preview (Simulated UI Demo)</h3>
+                <span class="status-pill pill-warn">Interactive Simulation (Not Live GitHub State)</span>
+              </div>
+              <button type="button" class="btn-run" data-action="run-check">Re-run Simulation</button>
+            </div>
+            <div id="pr-bot-standalone-card"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04. Simple 4-Step Flow + 3-Step Onboarding -->
+    <section class="section-block" id="quickstart" aria-labelledby="quickstart-heading">
+      <div class="section-header-centered">
+        <div class="section-badge">Three-Step Adoption</div>
+        <h2 id="quickstart-heading" class="section-title">From Install to Useful Finding in Under Two Minutes</h2>
+        <p class="section-desc">
+          Start without rewriting your test suite. Inspect invariants and concurrency risks automatically across any repo, approve rules, and enforce checks in CI.
+        </p>
+      </div>
+
+      <div class="cards-grid-four">
+        <article class="card-panel">
+          <div class="metric-label">Step 01</div>
+          <h3 class="card-title">Discover or Declare</h3>
+          <p class="card-copy">Run <code>ayentra suggest-invariants</code> for candidate contracts or declare rules via comments and decorators.</p>
+        </article>
+        <article class="card-panel">
+          <div class="metric-label">Step 02</div>
+          <h3 class="card-title">Explore Schedules</h3>
+          <p class="card-copy">Python and Node.js engines run adversarial boundary inputs plus parallel thread and coroutine interleavings.</p>
+        </article>
+        <article class="card-panel">
+          <div class="metric-label">Step 03</div>
+          <h3 class="card-title">Shrink &amp; Reproduce</h3>
+          <p class="card-copy">Failures shrink to minimal inputs and step-by-step execution traces with explicit confidence states.</p>
+        </article>
+        <article class="card-panel">
+          <div class="metric-label">Step 04</div>
+          <h3 class="card-title">Verify Candidate Fix</h3>
+          <p class="card-copy">Synthesized patches must clear syntax, bug replay, fuzzing, and test regression in an isolated temp sandbox.</p>
+        </article>
+      </div>
+
+      <div class="quickstart-card">
+        <div class="quickstart-nav">
+          <div class="quickstart-tabs" role="tablist" aria-label="Quickstart views">
+            <button type="button" class="quickstart-tab active" data-quickstart-tab="cli" role="tab" aria-selected="true" id="qtab-cli">3-Step Local CLI</button>
+            <button type="button" class="quickstart-tab" data-quickstart-tab="workflow" role="tab" aria-selected="false" id="qtab-workflow">.github/workflows/ayentra.yml</button>
+            <button type="button" class="quickstart-tab" data-quickstart-tab="toml" role="tab" aria-selected="false" id="qtab-toml">ayentra.toml</button>
+            <button type="button" class="quickstart-tab" data-quickstart-tab="polyglot" role="tab" aria-selected="false" id="qtab-polyglot">Polyglot Scan</button>
+          </div>
+        </div>
+        <div class="terminal-bar">
+          <span class="terminal-title" id="quickstart-title">3-Step Local Setup (Python, TS/JS, Go, Rust, JVM, C++, C#, Ruby)</span>
+          <button type="button" class="quickstart-copy-btn" id="quickstart-copy-btn" data-action="copy-quickstart">Copy Snippet</button>
+        </div>
+        <div class="quickstart-terminal-body">
+          <pre class="quickstart-code"><code id="quickstart-code-body"><span class="syn-comment"># 1. Install offline core and inspect language runtimes</span>
+$ pip install ayentra &amp;&amp; ayentra languages
+
+<span class="syn-comment"># 2. Scan multi-language repository and discover candidate invariants</span>
+$ ayentra scan src/ --sarif ayentra.sarif
+
+<span class="syn-comment"># 3. Execute dynamic concurrency verification (Python &amp; TypeScript/Node.js)</span>
+$ ayentra check examples/polyglot/escrow_service.ts
+<span class="syn-str"># Status: VIOLATION_VERIFIED | Worker 1 &amp; 2 holdFunds("600") -&gt; available: -200</span>
+<span class="syn-comment"># GitHub Action: Somay-Saini/ayentra-ai@main</span></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05. Universal Multi-Language Architecture & Honest 8-Stack Support Matrix -->
+    <section class="section-band" id="languages" aria-labelledby="languages-heading">
+      <div class="section-block">
+        <div class="section-header-centered">
+          <div class="section-badge">Universal Verification Architecture</div>
+          <h2 id="languages-heading" class="section-title">One Verification Model. Honest Per-Language Maturity.</h2>
+          <p class="section-desc">
+            Every language has distinct concurrency primitives and memory rules. Ayentra separates language adapters from the universal invariant and receipt model, and documents exactly which checks are dynamic vs structural today.
+          </p>
+        </div>
+
+        <div class="arch-diagram-card">
+          <svg viewBox="0 0 920 190" role="img" aria-label="Ayentra four-layer multi-language architecture diagram">
+            <rect x="8" y="20" width="204" height="150" rx="10" fill="#FAF8F4" stroke="#CFC8BA" stroke-width="1.5"/>
+            <text x="110" y="48" text-anchor="middle" font-size="13" font-weight="700" fill="#942D0B">1. Language Adapters</text>
+            <text x="110" y="76" text-anchor="middle" font-size="12" fill="#14161A">Python Native AST</text>
+            <text x="110" y="96" text-anchor="middle" font-size="12" fill="#14161A">TypeScript / JS ESM</text>
+            <text x="110" y="116" text-anchor="middle" font-size="12" fill="#14161A">Go, Rust, JVM</text>
+            <text x="110" y="136" text-anchor="middle" font-size="12" fill="#14161A">C/C++, C#, Ruby/PHP</text>
+
+            <path d="M214 95 L242 95" stroke="#942D0B" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <rect x="244" y="20" width="204" height="150" rx="10" fill="#FFFFFF" stroke="#942D0B" stroke-width="2"/>
+            <text x="346" y="48" text-anchor="middle" font-size="13" font-weight="700" fill="#942D0B">2. Universal IR</text>
+            <text x="346" y="78" text-anchor="middle" font-size="12" fill="#14161A">Invariants &amp; Contracts</text>
+            <text x="346" y="98" text-anchor="middle" font-size="12" fill="#14161A">State Transitions</text>
+            <text x="346" y="118" text-anchor="middle" font-size="12" fill="#14161A">Confidence Verdicts</text>
+            <text x="346" y="138" text-anchor="middle" font-size="12" fill="#3A404B">Bounded Scope Tags</text>
+
+            <path d="M450 95 L478 95" stroke="#942D0B" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <rect x="480" y="20" width="204" height="150" rx="10" fill="#FAF8F4" stroke="#CFC8BA" stroke-width="1.5"/>
+            <text x="582" y="48" text-anchor="middle" font-size="13" font-weight="700" fill="#942D0B">3. Execution &amp; Race</text>
+            <text x="582" y="78" text-anchor="middle" font-size="12" fill="#14161A">Hypothesis Shrinking</text>
+            <text x="582" y="98" text-anchor="middle" font-size="12" fill="#14161A">Thread / asyncio Tracing</text>
+            <text x="582" y="118" text-anchor="middle" font-size="12" fill="#14161A">Node.js Promise.all</text>
+            <text x="582" y="138" text-anchor="middle" font-size="12" fill="#14161A">Isolated Temp Sandbox</text>
+
+            <path d="M686 95 L714 95" stroke="#942D0B" stroke-width="2" marker-end="url(#arrow)"/>
+
+            <rect x="716" y="20" width="196" height="150" rx="10" fill="#111418" stroke="#2E3642" stroke-width="1.5"/>
+            <text x="814" y="48" text-anchor="middle" font-size="13" font-weight="700" fill="#FFB46B">4. Evidence Outputs</text>
+            <text x="814" y="78" text-anchor="middle" font-size="12" fill="#EEF2F6">Minimal Counterexamples</text>
+            <text x="814" y="98" text-anchor="middle" font-size="12" fill="#EEF2F6">Unified Candidate Diffs</text>
+            <text x="814" y="118" text-anchor="middle" font-size="12" fill="#EEF2F6">OASIS SARIF 2.1.0</text>
+            <text x="814" y="138" text-anchor="middle" font-size="12" fill="#8AE993">SHA-256 Receipts</text>
+
+            <defs>
+              <marker id="arrow" markerWidth="10" markerHeight="10" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="#942D0B"/>
+              </marker>
+            </defs>
+          </svg>
+        </div>
+
+        <div class="data-table-card">
+          <div class="data-table-header">
+            <strong style="font-size: 14px;">8-Language Verification Capability Matrix (Inspect Live Locally with <code>ayentra languages</code>)</strong>
+            <span class="status-pill pill-pass">Exact Runtime Transparency</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" aria-label="Ayentra multi-language support matrix">
+              <thead>
+                <tr>
+                  <th>Language</th>
+                  <th>Static Rules &amp; Contracts</th>
+                  <th class="center-col">Dynamic Input Fuzzing</th>
+                  <th class="center-col">Concurrency Exploration</th>
+                  <th class="center-col">Sandbox Patch Verification</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Python</strong> <code>.py</code></td>
+                  <td>10 AST &amp; type detectors</td>
+                  <td class="center-col"><span class="pass-badge">LIVE (Hypothesis)</span></td>
+                  <td class="center-col"><span class="pass-badge">LIVE (Threads + asyncio)</span></td>
+                  <td class="center-col"><span class="pass-badge">LIVE (3-Gate Pytest)</span></td>
+                </tr>
+                <tr>
+                  <td><strong>TypeScript / JS</strong> <code>.ts .js</code></td>
+                  <td>7 TOCTOU, JSON &amp; webhook rules</td>
+                  <td class="center-col"><span class="pass-badge">LIVE (Node.js)</span></td>
+                  <td class="center-col"><span class="pass-badge">LIVE (Promise.all TOCTOU)</span></td>
+                  <td class="center-col"><span class="pass-badge">LIVE (3-Gate Node.js)</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Go</strong> <code>.go</code></td>
+                  <td>8 Mutex, WaitGroup &amp; float rules</td>
+                  <td class="center-col"><span class="status-pill pill-warn">Toolchain planned</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Static Race Analysis</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Diff Synthesis</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Rust</strong> <code>.rs</code></td>
+                  <td>7 MutexGuard-await &amp; sub rules</td>
+                  <td class="center-col"><span class="status-pill pill-warn">Toolchain planned</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Static Async Lock Check</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Diff Synthesis</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Java / Kotlin</strong> <code>.java .kt</code></td>
+                  <td>6 ReentrantLock &amp; BigDecimal rules</td>
+                  <td class="center-col"><span class="status-pill pill-warn">Toolchain planned</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Static Lock &amp; Map Check</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Advisory</span></td>
+                </tr>
+                <tr>
+                  <td><strong>C / C++</strong> <code>.c .cpp .h</code></td>
+                  <td>6 Mutex, strcpy &amp; thread rules</td>
+                  <td class="center-col"><span class="status-pill pill-warn">Toolchain planned</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Static Thread Ref Check</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Advisory</span></td>
+                </tr>
+                <tr>
+                  <td><strong>C# / .NET</strong> <code>.cs</code></td>
+                  <td>5 async void &amp; SemaphoreSlim rules</td>
+                  <td class="center-col"><span class="status-pill pill-warn">Toolchain planned</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Static Await Hazard</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Advisory</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Ruby / PHP</strong> <code>.rb .php</code></td>
+                  <td>4 Transaction, SQL &amp; JSON rules</td>
+                  <td class="center-col"><span class="status-pill pill-warn">Toolchain planned</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Static Lock Boundary</span></td>
+                  <td class="center-col"><span class="status-pill pill-info">Advisory</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06. Transparent Reproducible Benchmarks -->
+    <section class="section-block" id="benchmark" aria-labelledby="benchmark-heading">
+      <div class="section-header-centered">
+        <div class="section-badge">Reproducible Evidence</div>
+        <h2 id="benchmark-heading" class="section-title">Benchmarks Measured Across Scopes, With Zero Cherry-Picking</h2>
+        <p class="section-desc">
+          We separate our 3 benchmark suites cleanly and include locked clean controls plus out-of-scope unsupported targets so false positives and boundary limits stay visible. Reproduce Scope 1 locally anytime with <code>ayentra benchmark</code>.
+        </p>
+      </div>
+
+      <div style="text-align: center;">
+        <div class="scope-tabs" role="tablist" aria-label="Benchmark scope selector">
+          <button type="button" class="scope-tab active" data-bench-scope="corpus30" role="tab" aria-selected="true" id="bench-tab-corpus30">Scope 1: 30-Case Multi-Language Corpus</button>
+          <button type="button" class="scope-tab" data-bench-scope="dogfood7" role="tab" aria-selected="false" id="bench-tab-dogfood7">Scope 2: 7 Production Patterns</button>
+          <button type="button" class="scope-tab" data-bench-scope="latency15" role="tab" aria-selected="false" id="bench-tab-latency15">Scope 3: 15-Target Repair Latency</button>
+        </div>
+      </div>
+
+      <div id="benchmark-container">
+<div class="cards-grid-four">
+      <div class="card-panel"><div class="metric-label">Total Corpus</div><div class="metric-value">30 Cases</div><div class="metric-sub">Across 8 language stacks</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-green);">Buggy Cases Caught</div><div class="metric-value" style="color: var(--accent-green);">23 / 23 (100%)</div><div class="metric-sub">Python, TS/JS, Go, Rust, JVM, C++, C#, Ruby</div></div>
+      <div class="card-panel"><div class="metric-label" style="color: var(--accent-blue);">Clean Control FP Rate</div><div class="metric-value" style="color: var(--accent-blue);">0 / 5 (0.0%)</div><div class="metric-sub">Safe locked &amp; guarded controls pass</div></div>
+      <div class="card-panel"><div class="metric-label">Honest Unsupported Scope</div><div class="metric-value">2 Controls</div><div class="metric-sub">Labeled UNSUPPORTED in 3,820 ms total</div></div>
+    </div>
+    <div class="data-table-card">
+      <div class="data-table-header">
+        <strong>Scope 1 Sample Breakdown (Reproduce locally via <code>ayentra benchmark</code>)</strong>
+        <span class="status-pill pill-pass">Suite SHA-256: 5ad0a1bc5703...</span>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table" aria-label="Scope 1 30-case multi-language benchmark summary">
+          <thead><tr><th>ID</th><th>Stack</th><th>Scenario</th><th>Confidence Verdict</th><th class="center-col">Outcome</th><th class="num-col">Time</th></tr></thead>
+          <tbody>
+            <tr><td><code>PY-01</code></td><td>Python</td><td>Scheduler TOCTOU race</td><td><code>VIOLATION_VERIFIED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">488.5 ms</td></tr>
+            <tr><td><code>PY-07</code></td><td>Python</td><td>Locked wallet clean control</td><td><code>NO_VIOLATION_FOUND</code></td><td class="center-col"><span class="status-pill pill-info">PASS_CLEAN</span></td><td class="num-col">775.8 ms</td></tr>
+            <tr><td><code>PY-08</code></td><td>Python</td><td>External C-FFI socket control</td><td><code>UNSUPPORTED</code></td><td class="center-col"><span class="status-pill pill-warn">UNSUPPORTED</span></td><td class="num-col">&lt; 1 ms</td></tr>
+            <tr><td><code>TS-01</code></td><td>TypeScript</td><td>Async escrow double-spend across await</td><td><code>VIOLATION_VERIFIED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">286.3 ms</td></tr>
+            <tr><td><code>TS-02</code></td><td>TypeScript</td><td>Duplicate webhook balance amplification</td><td><code>VIOLATION_VERIFIED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">268.2 ms</td></tr>
+            <tr><td><code>TS-07</code></td><td>TypeScript</td><td>Promise-serialized safe escrow control</td><td><code>NO_VIOLATION_FOUND</code></td><td class="center-col"><span class="status-pill pill-info">PASS_CLEAN</span></td><td class="num-col">266.5 ms</td></tr>
+            <tr><td><code>GO-01/03</code></td><td>Go</td><td>Missing defer Unlock &amp; WaitGroup race</td><td><code>STATIC_RISK_DETECTED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">5.7 ms</td></tr>
+            <tr><td><code>RS-01/02</code></td><td>Rust</td><td>MutexGuard across .await &amp; sub underflow</td><td><code>STATIC_RISK_DETECTED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">6.2 ms</td></tr>
+            <tr><td><code>JVM/CPP/CS/RB</code></td><td>4 Stacks</td><td>SQL concat, strcpy, async void, coupon race</td><td><code>STATIC_RISK_DETECTED</code></td><td class="center-col"><span class="pass-badge">CAUGHT</span></td><td class="num-col">18.7 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+      </div>
+    </section>
+
+    <!-- 07. Trust Center, Honest Limitations & Supply-Chain SBOM -->
+    <section class="section-band" id="sbom" aria-labelledby="sbom-heading">
+      <div class="section-block">
+        <div class="section-header-centered">
+          <div class="section-badge">Trust Architecture &amp; Supply Chain</div>
+          <h2 id="sbom-heading" class="section-title">What Ayentra Checks, And What It Honestly Does Not</h2>
+          <p class="section-desc">
+            Systematic exploration increases confidence on explored schedules without claiming formal deductive completeness across unmodeled C extensions or remote APIs. Every run emits an explicit verdict plus CycloneDX supply-chain provenance.
+          </p>
+        </div>
+
+        <div class="cards-grid-two" style="margin-bottom: 24px;">
+          <article class="card-panel">
+            <h3 class="card-title">Four Explicit Verification Confidence Verdicts</h3>
+            <p class="card-copy">Instead of a misleading green checkmark on skipped constructs, Ayentra classifies every target explicitly:</p>
+            <ul style="padding-left: 18px; color: var(--text-secondary); font-size: 14px; line-height: 1.7;">
+              <li><code>VIOLATION_VERIFIED</code>: Reproducible counterexample broke a declared invariant.</li>
+              <li><code>NO_VIOLATION_FOUND</code>: Explored inputs and schedules held within test bounds.</li>
+              <li><code>STATIC_RISK_DETECTED</code>: Concurrency, SQL, or precision hazard flagged statically.</li>
+              <li><code>INCONCLUSIVE / UNSUPPORTED</code>: Target needs missing runtime or calls external FFI/I/O.</li>
+            </ul>
+          </article>
+
+          <article class="card-panel">
+            <h3 class="card-title">Zero-Egress Security &amp; Hash Transparency</h3>
+            <p class="card-copy">Your source code stays inside your machine or self-hosted CI runner:</p>
+            <ul style="padding-left: 18px; color: var(--text-secondary); font-size: 14px; line-height: 1.7;">
+              <li><strong>Offline Core Execution:</strong> Core CLI and AST/Node harnesses make zero network calls.</li>
+              <li><strong>Non-Destructive Sandboxes:</strong> Candidate diffs run in isolated temporary copies first.</li>
+              <li><strong>Receipt Integrity Note:</strong> Local SHA-256 checksums verify file identity; team/cloud runs optionally bind signed Ed25519 keys.</li>
+              <li><strong>Pinned Supply Chain:</strong> Minimal dependencies backed by standard CycloneDX manifests.</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="quickstart-card">
+          <div class="quickstart-nav">
+            <div class="quickstart-tabs" role="tablist" aria-label="SBOM and security inspection tabs">
+              <button type="button" class="quickstart-tab active" data-sbom-tab="airgapped" role="tab" aria-selected="true" id="stab-airgapped">Air-Gapped Hash Pinning</button>
+              <button type="button" class="quickstart-tab" data-sbom-tab="cyclonedx" role="tab" aria-selected="false" id="stab-cyclonedx">CycloneDX BOM</button>
+              <button type="button" class="quickstart-tab" data-sbom-tab="deps" role="tab" aria-selected="false" id="stab-deps">Minimal Runtime Boundaries</button>
+            </div>
+          </div>
+          <div class="terminal-bar">
+            <span class="terminal-title" id="sbom-title">requirements-security.txt (Zero-Trust Hash Pinning)</span>
+            <button type="button" class="quickstart-copy-btn" id="sbom-copy-btn" data-action="copy-sbom">Copy Snippet</button>
+          </div>
+          <div class="quickstart-terminal-body">
+            <pre class="quickstart-code"><code id="sbom-code-body"><span class="syn-comment"># requirements-security.txt - Cryptographically Pinned Offline Installation</span>
+ayentra \
+  --hash=sha256:&lt;release-wheel-sha256&gt; \
+  --hash=sha256:&lt;release-sdist-sha256&gt;
+
+$ pip install --require-hashes -r requirements-security.txt
+<span class="syn-str"># Zero telemetry | Standard CycloneDX inventory | Somay-Saini/ayentra-ai</span></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 08. Pricing & Self-Serve Portal -->
+    <section class="section-block" id="pricing" aria-labelledby="pricing-heading">
+      <div class="section-header-centered">
+        <div class="section-badge">Value-Aligned Pricing</div>
+        <h2 id="pricing-heading" class="section-title">All Languages Included. Zero Per-Seat Tax.</h2>
+        <p class="section-desc">
+          Start free offline forever, or unlock team CI gates from $29/mo flat across your whole squad. Save 20% with annual plans and start a 14-day Team trial with zero credit card.
+        </p>
+      </div>
+
+      <div class="data-table-card" style="margin-top: 0; margin-bottom: 28px;">
+        <div class="data-table-header">
+          <strong style="font-size: 14px;">Why Engineering Teams Pick Ayentra Over AI Reviewers &amp; SAST</strong>
+          <span class="status-pill pill-pass">Flat Repo Pricing</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" aria-label="Ayentra comparison against AI reviewers and traditional SAST">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="center-col">Ayentra</th>
+                <th class="center-col">AI Reviewers (CodeRabbit, Qodo)</th>
+                <th class="center-col">Traditional SAST (Sonar, Snyk)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Pricing Model</strong></td>
+                <td class="center-col"><strong>Flat repo &amp; run quota (0 seat tax)</strong></td>
+                <td class="center-col">$24 to $72 / dev / month</td>
+                <td class="center-col">$25 to $34 / dev / month</td>
+              </tr>
+              <tr>
+                <td><strong>Reproducible Counterexample</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; Executable trace</span></td>
+                <td class="center-col"><span class="status-pill pill-warn">No (Speculative text)</span></td>
+                <td class="center-col"><span class="status-pill pill-warn">No (Static pattern alert)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Async &amp; Concurrency Races</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; Threads, asyncio, Promise.all</span></td>
+                <td class="center-col">No (Execution blind)</td>
+                <td class="center-col">No (Single-path static)</td>
+              </tr>
+              <tr>
+                <td><strong>Sandbox-Checked Fix Diff</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; 3-Gate verified</span></td>
+                <td class="center-col">Unverified AI text</td>
+                <td class="center-col">Manual fix</td>
+              </tr>
+              <tr>
+                <td><strong>Zero Code Egress (Local / Your CI)</strong></td>
+                <td class="center-col"><span class="pass-badge">&#10003; 100% offline execution</span></td>
+                <td class="center-col">No (Sends diffs to cloud LLMs)</td>
+                <td class="center-col">Partial / cloud upload</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="billing-toggle-wrap">
+        <div class="billing-toggle-label">Choose Billing Cycle</div>
+        <div class="billing-toggle" role="radiogroup" aria-label="Billing interval">
+          <button type="button" class="billing-btn active" data-billing="monthly" role="radio" aria-checked="true" id="billing-monthly-btn">Monthly</button>
+          <button type="button" class="billing-btn" data-billing="annual" role="radio" aria-checked="false" id="billing-annual-btn">Annual <span class="badge-discount">Save 20%</span></button>
+        </div>
+      </div>
+
+      <div class="cards-grid-four" style="margin-bottom: 24px;">
+        <article class="card-panel">
+          <div class="metric-label">Open Core</div>
+          <h3 class="card-title">Developer</h3>
+          <div class="metric-value" style="margin-bottom: 4px;">$0</div>
+          <div class="tier-subprice">Free offline CLI forever</div>
+          <p class="card-copy" style="flex: 0;">Unlimited local single-file checks and 8-language <code>ayentra scan</code> with zero cloud egress.</p>
+          <ul class="pricing-list">
+            <li><span class="check-icon">&#10003;</span> Unlimited local single-file runs</li>
+            <li><span class="check-icon">&#10003;</span> All 8 language structural adapters</li>
+            <li><span class="check-icon">&#10003;</span> Baseline &amp; regression test emission</li>
+          </ul>
+          <button type="button" class="btn-secondary" data-copy="pip install ayentra">Copy: pip install ayentra</button>
+        </article>
+
+        <article class="card-panel">
+          <div class="metric-label" style="color: var(--accent-terracotta);">Solo &amp; Small Repos</div>
+          <h3 class="card-title">Ayentra Starter</h3>
+          <div class="metric-value" style="margin-bottom: 4px;" id="price-starter-val">$29 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
+          <div class="tier-subprice" id="price-starter-sub">Flat repo pricing (or $279/yr)</div>
+          <p class="card-copy" style="flex: 0;">Multi-file repo checks and SARIF exports for indie builders and seed startups.</p>
+          <ul class="pricing-list">
+            <li><span class="check-icon">&#10003;</span> 1,000 CI verification runs / month</li>
+            <li><span class="check-icon">&#10003;</span> Up to 12 repositories connected</li>
+            <li><span class="check-icon">&#10003;</span> Multi-file CI &amp; SARIF 2.1.0 export</li>
+          </ul>
+          <a href="https://checkout.dodopayments.com/buy/pdt_0NsvPTZAwuxWOw76whvow?quantity=1" class="btn-primary" id="cta-starter-checkout">Get Ayentra Starter</a>
+        </article>
+
+        <article class="card-panel featured">
+          <div class="metric-label" style="color: var(--accent-terracotta);">Recommended For Teams</div>
+          <h3 class="card-title">Ayentra Team</h3>
+          <div class="metric-value" style="margin-bottom: 4px;" id="price-team-val">$149 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
+          <div class="tier-subprice" id="price-team-sub">Unlimited devs (or $1,429/yr)</div>
+          <p class="card-copy" style="flex: 0;">Full concurrency scheduler, GitHub PR bot diffs, and shared CI gates without seat taxes.</p>
+          <ul class="pricing-list">
+            <li><span class="check-icon">&#10003;</span> 6,000 CI verification runs / month</li>
+            <li><span class="check-icon">&#10003;</span> Up to 40 repositories, unlimited devs</li>
+            <li><span class="check-icon">&#10003;</span> PR bot comments &amp; concurrency races</li>
+          </ul>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button type="button" class="btn-primary" data-modal="trial">Start 14-Day Free Trial</button>
+            <a href="https://checkout.dodopayments.com/buy/pdt_0NsvPbm5xu3A9YZEVxA3t?quantity=1" class="btn-secondary btn-sm" id="cta-team-checkout">Subscribe Now</a>
+          </div>
+        </article>
+
+        <article class="card-panel">
+          <div class="metric-label" style="color: var(--accent-terracotta);">High Throughput</div>
+          <h3 class="card-title">Ayentra Scale</h3>
+          <div class="metric-value" style="margin-bottom: 4px;" id="price-scale-val">$499 <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ mo</span></div>
+          <div class="tier-subprice" id="price-scale-sub">Unlimited repos (or $4,790/yr)</div>
+          <p class="card-copy" style="flex: 0;">Deep async/thread race exploration plus automated 3-gate sandbox repair and signed receipts.</p>
+          <ul class="pricing-list">
+            <li><span class="check-icon">&#10003;</span> 24,000 CI verification runs / month</li>
+            <li><span class="check-icon">&#10003;</span> Unlimited repositories</li>
+            <li><span class="check-icon">&#10003;</span> 3-gate repair &amp; Ed25519 receipts</li>
+          </ul>
+          <a href="https://checkout.dodopayments.com/buy/pdt_0NsvPgFnu7J4IBUBBxh8B?quantity=1" class="btn-primary" id="cta-scale-checkout">Get Ayentra Scale</a>
+        </article>
+      </div>
+
+      <div class="card-panel" style="margin-bottom: 48px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
+          <div>
+            <h3 class="card-title" style="margin-bottom: 4px;">Founding Engineering Partners &amp; Dedicated Enterprise ($1,500 to $3,500/mo)</h3>
+            <p class="card-copy" style="margin-bottom: 0;">
+              Working on payment ledgers, escrow engines, or high-throughput queues? Join our Founding Engineering Partner cohort for dedicated VPC runners, custom invariants, and SLAs. Contact <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 700;">ayentra.ai@gmail.com</a>.
+            </p>
+          </div>
+          <button type="button" class="btn-primary" data-modal="pilot">Compare Tiers</button>
+        </div>
+      </div>
+
+      <!-- Self-Serve License & Sample Preview Portal -->
+      <div id="portal" class="card-panel portal-card">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+          <div>
+            <h3 class="card-title" style="margin-bottom: 2px;">Customer License &amp; Credit Portal</h3>
+            <p style="font-size: 13.5px; color: var(--text-secondary);">Check active CI run credits, 14-day trial quota, or inspect sample demo keys below.</p>
+          </div>
+          <span class="status-pill pill-warn" id="portal-record-mode-pill">SAMPLE DEMO PREVIEW (Simulated Record)</span>
+        </div>
+
+        <label for="portal-license-input" style="display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px;">Ayentra License Key or Sample Key</label>
+        <div class="portal-input-row">
+          <input type="text" id="portal-license-input" class="portal-input" value="AYENTRA-TEAM-DEMO" placeholder="Enter AYENTRA-TEAM-... license key">
+          <button type="button" class="btn-primary" id="portal-check-btn" data-action="portal-check">Check Balance</button>
+        </div>
+
+        <div style="display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 12.5px; color: var(--text-muted); flex-wrap: wrap;">
+          <span>Sample Preview Keys:</span>
+          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-STARTER-DEMO">Starter Preview</button>
+          <span aria-hidden="true">|</span>
+          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-TEAM-DEMO">Team Preview</button>
+          <span aria-hidden="true">|</span>
+          <button type="button" class="btn-text-link" data-demo-key="AYENTRA-SCALE-DEMO">Scale Preview</button>
+        </div>
+
+        <div id="portal-status-alert" role="alert" style="display: none; padding: 10px 14px; border-radius: var(--radius-md); margin-top: 14px; font-size: 13.5px;"></div>
+
+        <div id="portal-dashboard-results" style="margin-top: 18px;">
+          <div class="cards-grid-three" style="margin-bottom: 16px; gap: 12px;">
+            <div class="card-panel" style="padding: 14px 16px;">
+              <div class="metric-label">Plan Tier</div>
+              <div id="portal-plan-name" style="font-size: 18px; font-weight: 700;">Ayentra Team (Demo)</div>
+              <div id="portal-plan-price" style="font-size: 13px; color: var(--text-muted);">$149 / month</div>
+            </div>
+            <div class="card-panel" style="padding: 14px 16px;">
+              <div class="metric-label" style="color: var(--accent-green);">Remaining Runs</div>
+              <div id="portal-credits-metric" style="font-size: 18px; font-weight: 700; color: var(--accent-green);">5,420 / 6,000 Runs</div>
+              <div id="portal-credits-used" style="font-size: 13px; color: var(--text-muted);">580 sample runs used</div>
+            </div>
+            <div class="card-panel" style="padding: 14px 16px;">
+              <div class="metric-label">Verification Mode</div>
+              <div id="portal-renewal-date" style="font-size: 13.5px; font-weight: 700;">Sample Record Only</div>
+              <div style="font-size: 12.5px; color: var(--text-muted);">Live customer keys verify against Supabase DB</div>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 8px; display: flex; justify-content: space-between; font-size: 13px; font-weight: 600;">
+            <span>Monthly CI Budget</span>
+            <span id="portal-percent-text" style="color: var(--accent-terracotta); font-family: var(--font-mono);">90% Available</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="portal-progress-bar" style="width: 90%;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 09. Final CTA & Local Studio -->
+    <section class="section-band" id="studio" aria-labelledby="studio-heading">
+      <div class="section-block">
+        <div class="card-panel" style="flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 24px; padding: 32px;">
+          <div style="max-width: 560px;">
+            <div class="section-badge">Find The Bug Your Tests Missed</div>
+            <h2 id="studio-heading" class="section-title" style="margin-bottom: 8px;">Run Ayentra Studio Locally</h2>
+            <p class="card-copy" style="margin-bottom: 0;">
+              Prefer inspecting counterexamples and unified patches in a browser tab on your own machine? Launch the local studio UI with zero cloud setup.
+            </p>
+          </div>
+          <div class="cli-badge-group" data-copy="ayentra studio --port 8420" title="Click to copy studio command">
+            <code class="cli-badge-code"><span>$ </span>ayentra studio --port 8420</code>
+            <button type="button" class="cli-copy-btn btn-sm" data-copy="ayentra studio --port 8420">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-container">
+      <div>
+        <strong style="color: var(--text-primary);">Ayentra</strong>
+        <span style="margin-left: 8px;">Pre-merge verification across Python, TypeScript, Go, Rust, JVM, C++, C#, and Ruby</span>
+        <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">
+          Contact: <a href="mailto:ayentra.ai@gmail.com" style="color: var(--accent-terracotta); font-weight: 600;">ayentra.ai@gmail.com</a>
+        </div>
+      </div>
+
+      <div class="footer-links">
+        <a href="#demo" class="footer-link">Playground</a>
+        <a href="#languages" class="footer-link">Languages</a>
+        <a href="#benchmark" class="footer-link">Benchmarks</a>
+        <a href="#sbom" class="footer-link">Trust &amp; SBOM</a>
+        <button type="button" class="footer-modal-link" data-modal="privacy">Privacy</button>
+        <button type="button" class="footer-modal-link" data-modal="terms">Terms</button>
+        <button type="button" class="footer-modal-link" data-modal="cookies">Cookies</button>
+      </div>
+
+      <div>Ayentra. All rights reserved.</div>
+    </div>
+  </footer>
+
+  <div class="cookie-banner" id="cookie-banner" role="region" aria-label="Privacy notice" style="display: none;">
+    <div class="cookie-content">
+      <span>Ayentra runs offline with zero advertising or analytics cookies. Local storage only tracks UI dismissal state.</span>
+      <button type="button" class="btn-primary btn-sm" data-action="accept-cookies">Got it</button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="site-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" style="display: none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-title">Details</h3>
+        <button type="button" class="modal-close-btn" data-action="close-modal" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary btn-sm" data-action="close-modal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="site-toast" class="toast-notice" role="status" aria-live="polite"></div>
+
+  <script src="app.js?ui=glass2" defer></script>
+</body>
+</html>
